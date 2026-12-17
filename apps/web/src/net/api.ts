@@ -20,9 +20,9 @@ export async function api<T = Record<string, unknown>>(method: string, path: str
     throw new ApiError(0, 'You are offline or the server cannot be reached.');
   }
   const isJson = res.headers.get('content-type')?.includes('json');
-  // a proxy/static host answering with HTML means there is no API behind it
-  if (!isJson && !res.ok) throw new ApiError(res.status >= 500 || res.status === 404 ? 0 : res.status, 'The server cannot be reached.');
-  const data = isJson ? await res.json() : {};
+  // every API answer is JSON: anything else (a static host's index.html, a proxy error page) means no API here
+  if (!isJson) throw new ApiError(res.status === 429 ? 429 : 0, 'The server cannot be reached.');
+  const data = await res.json();
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status})`, data);
   return data as T;
 }

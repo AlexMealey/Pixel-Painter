@@ -1,14 +1,14 @@
 # Pixel Painter
 
-A pixel-art editor that installs as a PWA, works fully offline, and (in later phases) syncs and
-collaborates through a self-hosted Docker server. Built for sprites and Minecraft texture packs.
+A pixel-art editor that installs as a PWA, works fully offline, and syncs and collaborates through a
+self-hosted Docker server. Built for sprites and Minecraft texture packs.
 
 ## Status
 
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Offline editor + PWA (guest mode) | **done** |
-| 2 | Server, invite-only auth (Argon2id + pepper, passkeys, TOTP), sync, edit log, Docker | planned |
+| 2 | Server, invite-only auth (Argon2id + pepper, passkeys, TOTP), sync, edit log, Docker | **done** |
 | 3 | Real-time collaboration, roles, comments, heatmap, timelapse, admin panel | planned |
 | 4 | Minecraft presets/templates + pack export, animation, GIF/spritesheet/SVG/Aseprite | planned |
 
@@ -16,8 +16,9 @@ collaborates through a self-hosted Docker server. Built for sprites and Minecraf
 
 ```
 packages/core   document model (Yjs), tools/geometry, colour, import/quantise, palettes, .pxp format
-apps/web        React + Vite PWA (editor, project browser, login page)
-e2e/            Playwright tests (run against the production build + service worker)
+apps/web        React + Vite PWA (editor, project browser, sign-in, account, admin)
+apps/server     Fastify + SQLite: auth, projects API, Yjs sync over WebSocket, edit log, snapshots
+e2e/            Playwright tests: guest app on a static host, and the full app on the real server
 ```
 
 ## Develop
@@ -32,6 +33,15 @@ npm install
 npm run dev
 ```
 
+In a second terminal, the server (port 8080; the Vite dev server proxies `/api` and `/ws` to it):
+
+```bash
+PUBLIC_ORIGIN=http://localhost:5173 npm run dev -w @pp/server
+```
+
+On first start the server log prints a one-time link to create the admin account. Development data
+(SQLite database and a generated development pepper) goes in `apps/server/data/`.
+
 ```bash
 npm test
 ```
@@ -40,8 +50,106 @@ npm test
 npm run e2e
 ```
 
-`npm run e2e` builds the app, serves it with `vite preview` on port 4173 and runs Chromium headless
-(first run: `npx playwright install chromium`).
+`npm test` runs the core unit tests and the server integration tests (HTTP + WebSocket against an
+in-memory database). `npm run e2e` builds everything and runs Chromium headless against two targets: the
+guest app under `vite preview` (port 4173, no API) and the full app on the built server (port 8090,
+fresh data in `e2e/.data`, virtual passkey authenticator). First run: `npx playwright install chromium`.
+
+## Deploy with Docker
+
+One container serves the app, the API and the sync WebSocket on port 8080, storing everything in the
+`/data` volume. It is meant to sit behind your own reverse proxy, which handles HTTPS.
+
+1. Create the pepper (a server-wide secret mixed into every password hash, kept out of the database):
+
+   ```bash
+   mkdir -p secrets && openssl rand -base64 48 > secrets/pepper.txt && sudo chown 1000:1000 secrets/pepper.txt && chmod 400 secrets/pepper.txt
+   ```
+
+   Back it up somewhere other than the data volume. Without it no password can be checked; a leaked
+   database without it is much harder to crack.
+2. In `docker-compose.yml`, set `PUBLIC_ORIGIN` to the exact address people use (for example
+   `https://pixels.example.com`). Passkeys, cookies and the cross-site request checks all depend on it.
+3. Start it and open the setup link from the log to create the admin account:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   ```bash
+   docker compose logs pixel-painter
+   ```
+
+4. Invite people from **Admin**: each invite is a single-use code (or link) that expires.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PUBLIC_ORIGIN` | `http://localhost:8080` | Public address (scheme + host). Must match what browsers use. |
+| `PEPPER_FILE` / `PEPPER` | (required in production) | Password pepper, from a Docker secret file or the environment. |
+| `TRUST_PROXY` | off | `1` (hop count), `true`, or proxy IPs/CIDRs, so client IPs come from `X-Forwarded-For`. |
+| `BREACH_CHECK` | `online` | `off` disables the Have I Been Pwned check (only 5 characters of a SHA-1 hash are sent). |
+| `SETUP_TOKEN` | random | Fixed first-run setup token instead of a generated one. |
+| `SESSION_DAYS` | `30` | Sign-in lifetime, extended while in use. |
+| `MAX_CANVAS` | `512` | Largest canvas side. |
+| `AUTH_RATE_LIMIT` | `10` | Sign-in/registration requests per IP per minute. |
+
+The image runs as a non-root user and works with a read-only root filesystem and all capabilities
+dropped (the compose file sets this up). Back up the `/data` volume (SQLite in WAL mode: stop the
+container or use `sqlite3 .backup`) together with the pepper.
+
+### Reverse proxy
+
+The proxy must pass WebSocket upgrades for `/ws/` and the original host and scheme.
+
+Caddy:
+
+```
+pixels.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+nginx:
+
+```
+server {
+    listen 443 ssl http2;
+    server_name pixels.example.com;
+    # ssl_certificate ... ;
+    client_max_body_size 8m;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 1h;
+    }
+}
+# in the http block:
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+```
+
+## What works in Phase 2
+
+- **Accounts are invite-only.** The admin is created through a one-time setup link printed in the log;
+  after that, accounts can only be made with admin-issued invite codes (single-use, expiring, stored hashed).
+- **Passwords**: Argon2id with a random salt per user, over an HMAC of the password with the server's pepper.
+  Minimum 12 characters, breached passwords refused, same error for unknown users and wrong passwords,
+  lockout after repeated failures (per account and per IP), rate limits.
+- **Passkeys** (sign in without a username or password), **two-factor codes** with recovery codes,
+  a list of signed-in devices that can be signed out, and password changes that sign out other devices.
+- **Sessions**: random tokens stored hashed, `HttpOnly`/`SameSite=Strict` cookies (`__Host-` and `Secure`
+  over HTTPS), Origin + custom-header checks against cross-site requests, strict Content Security Policy.
+- **Sync**: projects, folders and drawings sync to the account; drawings edit live between devices. Work
+  done offline is queued on the device (it survives reloads) and merges on reconnect. Projects can be kept
+  on one device only. Guest projects stay separate and can be copied into the account.
+- **Edit log**: the server records who changed what, when (and whether it was made offline), on which
+  layer and where, per stroke. Versions are saved automatically and can be restored as a new change.
+- **Admin page**: invites and users (disable/enable).
+
 
 ## What works in Phase 1
 

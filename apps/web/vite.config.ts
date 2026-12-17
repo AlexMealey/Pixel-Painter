@@ -35,4 +35,6 @@ export default defineConfig({
     }),
   ],
   server: { proxy: { '/api': 'http://localhost:8080', '/ws': { target: 'ws://localhost:8080', ws: true } } },
+  // `vite preview` is the static, guest-only build used by the e2e tests: no API behind it
+  preview: { proxy: {} },
 });

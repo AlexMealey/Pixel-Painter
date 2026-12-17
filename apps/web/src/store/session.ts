@@ -37,6 +37,7 @@ export const useSession = create<SessionState>((set, get) => ({
     if (localStorage.getItem(MODE) === 'guest') return set(enter('guest', null));
     try {
       const { user } = await api<{ user: User }>('GET', '/api/auth/me');
+      if (!user?.id) throw new ApiError(0, 'Unexpected answer from the server.');
       localStorage.setItem(CACHED_USER, JSON.stringify(user));
       set({ ...enter('user', user), online: true });
     } catch (e) {
