@@ -9,7 +9,7 @@ self-hosted Docker server. Built for sprites and Minecraft texture packs.
 |---|---|---|
 | 1 | Offline editor + PWA (guest mode) | **done** |
 | 2 | Server, invite-only auth (Argon2id + pepper, passkeys, TOTP), sync, edit log, Docker | **done** |
-| 3 | Real-time collaboration, roles, comments, heatmap, timelapse, admin panel | planned |
+| 3 | Real-time collaboration, roles, comments, heatmap, timelapse, share links, admin panel | **done** |
 | 4 | Minecraft presets/templates + pack export, animation, GIF/spritesheet/SVG/Aseprite | planned |
 
 ## Layout
@@ -92,10 +92,16 @@ One container serves the app, the API and the sync WebSocket on port 8080, stori
 | `SESSION_DAYS` | `30` | Sign-in lifetime, extended while in use. |
 | `MAX_CANVAS` | `512` | Largest canvas side. |
 | `AUTH_RATE_LIMIT` | `10` | Sign-in/registration requests per IP per minute. |
+| `DEFAULT_QUOTA_MB` | `500` | Storage each user may use for projects they own (`0` = unlimited). Can be changed later on the admin page. |
 
 The image runs as a non-root user and works with a read-only root filesystem and all capabilities
-dropped (the compose file sets this up). Back up the `/data` volume (SQLite in WAL mode: stop the
-container or use `sqlite3 .backup`) together with the pepper.
+dropped (the compose file sets this up).
+
+**Backups**: the admin page (Storage & backups) makes a consistent, compressed copy of the database on
+demand or on a schedule, into `/data/backups/`, keeping the number you choose; each can be downloaded.
+Keep a copy of the pepper with them: without it no password can be checked after a restore. To restore,
+stop the container, replace `/data/pixel-painter.db` with the unzipped backup (and delete any
+`pixel-painter.db-wal`/`-shm` files next to it), then start it again.
 
 ### Reverse proxy
 
@@ -132,6 +138,28 @@ server {
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 ```
 
+## What works in Phase 3
+
+- **Sharing**: a project's owner adds other accounts by username as **editors** or **viewers**, changes their
+  role or removes them; members can leave. Changes reach open drawings immediately (a viewer's editor becomes
+  read-only; someone removed is sent back to their projects).
+- **Live presence**: everyone with a drawing open sees the others' cursors, with their name, colour and
+  current paint colour, and badges for who is there. The server stamps each cursor with the real account,
+  so nobody can show up as someone else.
+- **Comments**: the comment tool (C) marks a pixel area; threads have replies, can be resolved and reopened,
+  and appear for everyone at once. Viewers can comment too.
+- **Edit heatmap** (View menu): how often each pixel was changed, or who changed it last, for everyone or one
+  person, from the server's edit log.
+- **Timelapse** (File menu): replays every stored change of a drawing, stroke by stroke, with a scrubber.
+- **Public links**: editors can make revocable read-only links to a drawing (`/s/…`) that work without an
+  account, with a PNG download at any scale and a view counter. Links are stored hashed and pages are marked
+  `noindex`.
+- **Admin page** tabs: invites; users (password reset links, sign out everywhere, remove 2FA and passkeys,
+  admin rights, per-user storage limits with usage, disable, delete with typed confirmation); the activity
+  log with filters; storage use, free disk, settings and backups.
+- **Storage limits**: new drawings, edits and saved versions are refused once an owner is over their limit
+  (shown to collaborators as a clear message; the change is rolled back and the server's copy reloaded).
+
 ## What works in Phase 2
 
 - **Accounts are invite-only.** The admin is created through a one-time setup link printed in the log;
@@ -148,7 +176,7 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
   on one device only. Guest projects stay separate and can be copied into the account.
 - **Edit log**: the server records who changed what, when (and whether it was made offline), on which
   layer and where, per stroke. Versions are saved automatically and can be restored as a new change.
-- **Admin page**: invites and users (disable/enable).
+- **Admin page**: invites and users (disable/enable). Extended in Phase 3.
 
 
 ## What works in Phase 1

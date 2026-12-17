@@ -2,8 +2,9 @@ import * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
+import * as awarenessProtocol from 'y-protocols/awareness';
 import { create } from 'zustand';
-import { MSG_SYNC, MSG_EDIT, MSG_ACK, MSG_ERROR, TxOrigin, uid, EditMeta } from '@pp/core';
+import { MSG_SYNC, MSG_EDIT, MSG_ACK, MSG_ERROR, MSG_AWARENESS, MSG_NOTIFY, TxOrigin, uid, EditMeta, PresenceState } from '@pp/core';
 import { queueDocUpdate, docOutbox, ackDocUpdate } from '../store/library';
 import { flushMeta } from './metaSync';
 
@@ -19,7 +20,18 @@ export interface ProviderHooks {
   onDeleted: () => void;
   onError: (message: string) => void;
   onSynced?: () => void;
+  /** We were removed from the project. */
+  onRemoved?: () => void;
+  /** The server refused one of our edits: this copy can no longer merge and must be reloaded from the server. */
+  onDiverged?: (message: string) => void;
+  /** Something besides the document changed (comments, our role). */
+  onNotify?: (kind: string, data: unknown) => void;
 }
+
+export interface Peer extends PresenceState { clientId: number }
+
+/** Other people in the open drawing. */
+export const usePresence = create<{ peers: Peer[] }>(() => ({ peers: [] }));
 
 /** Drawings with a live provider; background flushing leaves them alone. */
 const live = new Set<string>();
@@ -47,15 +59,47 @@ export class DocProvider {
   private sentThisConnection = new Set<number>();
   private chain: Promise<unknown> = Promise.resolve();
   everSynced = false;
+  readonly awareness: awarenessProtocol.Awareness;
 
   constructor(readonly drawingId: string, readonly doc: Y.Doc, private hooks: ProviderHooks) {
     live.add(drawingId);
+    this.awareness = new awarenessProtocol.Awareness(doc);
+    this.awareness.on('update', this.onAwareness);
+    this.awareness.on('change', this.publishPeers);
+    usePresence.setState({ peers: [] });
     doc.on('update', this.onLocalUpdate);
     window.addEventListener('online', this.onOnline);
     window.addEventListener('offline', this.onOffline);
     useDocSync.setState({ status: 'offline', pending: 0, readOnly: false, message: '' });
     void this.refreshPending();
     void this.connect();
+  }
+
+  /** Share our cursor/tool/colour with the others in this drawing. */
+  setPresence(p: Partial<Omit<PresenceState, 'user'>>) {
+    const cur = (this.awareness.getLocalState() ?? { cursor: null, tool: '', color: 0 }) as Omit<PresenceState, 'user'>;
+    this.awareness.setLocalState({ ...cur, ...p });
+  }
+
+  private onAwareness = ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
+    if (origin !== 'local') return;
+    const changed = [...added, ...updated, ...removed];
+    if (!this.handshake || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(frame(MSG_AWARENESS, (e) => encoding.writeVarUint8Array(e, awarenessProtocol.encodeAwarenessUpdate(this.awareness, changed))));
+  };
+
+  private publishPeers = () => {
+    const peers: Peer[] = [];
+    this.awareness.getStates().forEach((st, clientId) => {
+      if (clientId !== this.doc.clientID && st && (st as PresenceState).user) peers.push({ ...(st as PresenceState), clientId });
+    });
+    usePresence.setState({ peers });
+  };
+
+  /** Forget everyone else (we lost the connection, so their states are stale). */
+  private clearPeers() {
+    const others = [...this.awareness.getStates().keys()].filter((id) => id !== this.doc.clientID);
+    if (others.length) awarenessProtocol.removeAwarenessStates(this.awareness, others, 'server');
   }
 
   private onOnline = () => { if (!this.ws) { this.retryMs = 1000; clearTimeout(this.retryTimer); void this.connect(); } };
@@ -66,6 +110,7 @@ export class DocProvider {
     this.handshake = false;
     clearTimeout(this.retryTimer);
     if (ws) { ws.onclose = null; ws.close(); }
+    this.clearPeers();
     useDocSync.setState({ status: 'offline' });
   };
 
@@ -117,7 +162,9 @@ export class DocProvider {
     ws.onclose = (ev) => {
       if (this.ws === ws) this.ws = null;
       this.handshake = false;
+      this.clearPeers();
       if (this.stopped) return;
+      if (ev.code === 4410) { useDocSync.setState({ status: 'error', message: 'No access' }); this.hooks.onRemoved?.(); return; }
       if (ev.code === 4401) { useDocSync.setState({ status: 'error', message: 'Signed out' }); this.hooks.onSessionLost(); return; }
       if (ev.code === 4404) { useDocSync.setState({ status: 'error', message: 'Deleted' }); this.hooks.onDeleted(); return; }
       if (ev.code === 4403 || ev.code === 4400) { useDocSync.setState({ status: 'error', message: 'Refused' }); return; }
@@ -139,6 +186,9 @@ export class DocProvider {
         this.handshake = true;
         for (const e of await docOutbox(this.drawingId)) this.sendEdit(e.seq, e.meta, e.update);
         this.ws?.send(frame(MSG_SYNC, (e) => syncProtocol.writeSyncStep2(e, this.doc, sv)));
+        // announce ourselves (presence)
+        if (this.awareness.getLocalState())
+          this.ws?.send(frame(MSG_AWARENESS, (e) => encoding.writeVarUint8Array(e, awarenessProtocol.encodeAwarenessUpdate(this.awareness, [this.doc.clientID]))));
         return;
       }
       const update = decoding.readVarUint8Array(dec);
@@ -155,9 +205,22 @@ export class DocProvider {
       this.bumpPending(-1);
       return;
     }
+    if (type === MSG_AWARENESS) {
+      awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(dec), 'server');
+      return;
+    }
+    if (type === MSG_NOTIFY) {
+      const kind = decoding.readVarString(dec);
+      let data: unknown = {};
+      try { data = JSON.parse(decoding.readVarString(dec)); } catch { /* ignore */ }
+      if (kind === 'access') useDocSync.setState({ readOnly: (data as { role?: string }).role === 'viewer' });
+      this.hooks.onNotify?.(kind, data);
+      return;
+    }
     if (type === MSG_ERROR) {
       const code = decoding.readVarString(dec), message = decoding.readVarString(dec);
       if (code === 'read-only') useDocSync.setState({ readOnly: true });
+      if (code === 'read-only' || code === 'rejected' || code === 'quota') this.hooks.onDiverged?.(message);
       else this.hooks.onError(message);
     }
   }
@@ -167,6 +230,10 @@ export class DocProvider {
     live.delete(this.drawingId);
     clearTimeout(this.retryTimer);
     this.doc.off('update', this.onLocalUpdate);
+    this.awareness.off('update', this.onAwareness);
+    this.awareness.off('change', this.publishPeers);
+    this.awareness.destroy();
+    usePresence.setState({ peers: [] });
     window.removeEventListener('online', this.onOnline);
     window.removeEventListener('offline', this.onOffline);
     this.ws?.close();

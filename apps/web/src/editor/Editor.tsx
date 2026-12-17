@@ -23,12 +23,18 @@ import { ResizeDialog } from '../dialogs/ResizeDialog';
 import { ImportDialog, ImportResult } from '../dialogs/ImportDialog';
 import { ExportDialog, SettingsDialog, ShortcutsDialog } from '../dialogs/MiscDialogs';
 import { HistoryDialog } from '../dialogs/HistoryDialog';
+import { ShareDialog } from '../dialogs/ShareDialog';
+import { TimelapseDialog } from '../dialogs/TimelapseDialog';
 import { DocProvider, useDocSync } from '../sync/docSync';
+import { useComments, loadComments } from '../sync/comments';
+import { PresenceLayer, PresenceAvatars, CommentPins, CommentsPanel, HeatmapLayer, useCollabView } from '../components/Collab';
+import { useLibrary, resetLocalDrawing } from '../store/library';
 import { pullLibrary } from '../sync/metaSync';
 import { useSession } from '../store/session';
 
 type Dialog =
   | { kind: 'resize' } | { kind: 'export' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'history' }
+  | { kind: 'share' } | { kind: 'timelapse' }
   | { kind: 'import'; source: Raster; name: string };
 
 export function EditorPage({ id }: { id: string }) {
@@ -37,11 +43,13 @@ export function EditorPage({ id }: { id: string }) {
   const [problem, setProblem] = useState<'missing' | 'waiting' | null>(null);
   const status = useSession((s) => s.status);
   const syncStatus = useDocSync((s) => s.status);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let closed = false;
     let opened: OpenDrawing | null = null;
     let prov: DocProvider | null = null;
+    let resetting = false;
     setDoc(null); setProblem(null); setProvider(null);
     // signed in, a link to a drawing this device hasn't heard of yet: fetch the library first
     const open = async () => (await openDrawing(id)) ?? (status === 'user' ? pullLibrary().then(() => openDrawing(id)) : null);
@@ -56,14 +64,28 @@ export function EditorPage({ id }: { id: string }) {
           onDeleted: () => { toast('This drawing was deleted', 'error'); void pullLibrary(); navigate('/app'); },
           onError: (m) => toast(m, 'error'),
           onSynced: show,
+          onRemoved: () => { toast('You no longer have access to this project', 'error'); void pullLibrary(); navigate('/app'); },
+          onNotify: (kind) => {
+            if (kind === 'comments') void loadComments(id);
+            if (kind === 'access') void pullLibrary();
+          },
+          // an edit the server refused can't merge later: start again from the server's copy
+          onDiverged: (message) => {
+            if (resetting) return;
+            resetting = true;
+            toast(`${message} Your last change was undone and the drawing was reloaded from the server.`, 'error');
+            closed = true;
+            prov?.destroy();
+            void (opened?.close() ?? Promise.resolve()).then(() => resetLocalDrawing(id)).then(() => setReload((k) => k + 1));
+          },
         });
         setProvider(prov);
       }
       if (d.drawing.initialized) setDoc(d);
       else setProblem(prov ? 'waiting' : 'missing'); // a synced drawing not downloaded to this device yet
     });
-    return () => { closed = true; prov?.destroy(); opened?.close(); };
-  }, [id, status]);
+    return () => { closed = true; prov?.destroy(); if (!resetting) opened?.close(); };
+  }, [id, status, reload]);
 
   if (problem === 'missing') return (
     <div className="center-page"><p>That drawing doesn’t exist on this device.</p><button onClick={() => navigate('/app')}>Back to projects</button></div>
@@ -75,7 +97,7 @@ export function EditorPage({ id }: { id: string }) {
     </div>
   );
   if (!doc) return <div className="center-page muted">Opening…</div>;
-  return <Editor key={id} open={doc} synced={!!provider} />;
+  return <Editor key={`${id}:${reload}`} open={doc} provider={provider} />;
 }
 
 function SyncIndicator() {
@@ -86,10 +108,14 @@ function SyncIndicator() {
   return <span className={'sync-status ' + status} title={title} data-testid="sync-status"><Icon name={status === 'synced' ? 'cloud' : 'cloudOff'} size={14} /> {text}</span>;
 }
 
-function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
+function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider | null }) {
   const { drawing, rec } = open;
+  const synced = !!provider;
   const serverReadOnly = useDocSync((s) => s.readOnly);
-  const readOnly = open.project?.role === 'viewer' || (synced && serverReadOnly);
+  // the role can change while the drawing is open (the library is refreshed when the server says so)
+  const liveProject = useLibrary((s) => s.projects.find((p) => p.id === rec.projectId)) ?? open.project;
+  const role = liveProject?.role;
+  const readOnly = role === 'viewer' || (synced && serverReadOnly && role !== 'editor' && role !== 'owner');
   const history = useMemo(() => new History(useSettings.getState().undoLimit), []);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const view = useRef<{ fit: () => void; zoomBy: (d: 1 | -1) => void } | null>(null);
@@ -112,6 +138,31 @@ function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
 
   const engine = useMemo(() => new ToolEngine(drawing, history, onCommit), [drawing, history, onCommit]);
   useEffect(() => { engine.readOnly = readOnly; }, [engine, readOnly]);
+  useEffect(() => { if (role === 'editor' || role === 'owner') useDocSync.setState({ readOnly: false }); }, [role]);
+
+  // collaboration: comment tool, presence
+  useEffect(() => {
+    engine.onCommentArea = synced ? (x0, y0, x1, y1) => useComments.setState({ draft: { x0, y0, x1, y1 }, active: null }) : null;
+    if (!synced && useEditor.getState().tool === 'comment') useEditor.getState().set({ tool: 'pencil' });
+    return () => {
+      useComments.setState({ drawingId: null, list: [], draft: null, active: null });
+      useCollabView.setState({ heatmap: false, heatUser: '' });
+    };
+  }, [engine, synced]);
+  const hoverTimer = useRef<{ t: number; pending: [number, number] | null | undefined }>({ t: 0, pending: undefined });
+  const onHover = useCallback((p: [number, number] | null) => {
+    if (!provider) return;
+    const h = hoverTimer.current;
+    h.pending = p;
+    if (h.t) return;
+    h.t = window.setTimeout(() => { h.t = 0; if (h.pending !== undefined) provider.setPresence({ cursor: h.pending }); h.pending = undefined; }, 60);
+  }, [provider]);
+  useEffect(() => {
+    if (!provider) return;
+    const push = () => { const s = useEditor.getState(); provider.setPresence({ tool: TOOL_INFO[s.tool].label, color: s.primary }); };
+    push();
+    return useEditor.subscribe((s, prev) => { if (s.tool !== prev.tool || s.primary !== prev.primary) push(); });
+  }, [provider]);
   // handle for end-to-end tests and debugging from the console
   useEffect(() => { (window as unknown as { __pp: unknown }).__pp = { drawing, engine, history, editor: useEditor }; }, [drawing, engine, history]);
 
@@ -314,6 +365,7 @@ function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
   const tilePreview = useEditor((s) => s.tilePreview);
   const grid = useSettings((s) => s.grid);
   const hasSel = useEditor((s) => !!(s.selection || s.floating));
+  const heatmap = useCollabView((s) => s.heatmap);
 
   const menus: Menu[] = [
     { label: 'File', items: [
@@ -326,7 +378,11 @@ function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
       { label: 'Download .pxp', run: () => download(new Blob([writePxp(drawing) as Uint8Array<ArrayBuffer>]), `${drawing.name}.pxp`) },
       '-',
       { label: 'Rename drawing…', run: rename, disabled: readOnly },
-      ...(synced ? [{ label: 'History & versions…', run: () => setDialog({ kind: 'history' }) }] : []),
+      ...(synced ? [
+        { label: 'History & versions…', run: () => setDialog({ kind: 'history' }) },
+        { label: 'Timelapse…', run: () => setDialog({ kind: 'timelapse' }) },
+        { label: 'Share…', run: () => setDialog({ kind: 'share' }) },
+      ] : []),
       { label: 'Back to projects', run: () => navigate('/app') },
     ] },
     { label: 'Edit', items: [
@@ -357,6 +413,7 @@ function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
       '-',
       { label: (grid ? '✓ ' : '') + 'Pixel grid', key: k('view.grid'), run: () => run('view.grid') },
       { label: (tilePreview ? '✓ ' : '') + 'Tiled preview', key: k('view.tile'), run: () => run('view.tile') },
+      ...(synced ? [{ label: (heatmap ? '✓ ' : '') + 'Edit heatmap', run: () => useCollabView.setState({ heatmap: !heatmap }) }] : []),
     ] },
     { label: 'Help', items: [
       { label: 'Keyboard & mouse…', key: k('help.shortcuts'), run: () => run('help.shortcuts') },
@@ -375,7 +432,9 @@ function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
         <span className="muted small">{drawing.width} × {drawing.height}</span>
         {readOnly && <span className="badge">View only</span>}
         <span className="spacer" />
+        {synced && <PresenceAvatars />}
         {synced && <SyncIndicator />}
+        {synced && liveProject && <button title="People and public links" onClick={() => setDialog({ kind: 'share' })}><Icon name="share" size={16} /> Share</button>}
         {synced && <button className="icon-btn" title="History & versions" aria-label="History" onClick={() => setDialog({ kind: 'history' })}><Icon name="clock" /></button>}
         <button className="icon-btn" title={`Undo (${k('edit.undo')})`} aria-label="Undo" disabled={!canUndo} onClick={() => run('edit.undo')}><Icon name="undo" /></button>
         <button className="icon-btn" title={`Redo (${k('edit.redo')})`} aria-label="Redo" disabled={!canRedo} onClick={() => run('edit.redo')}><Icon name="redo" /></button>
@@ -384,9 +443,15 @@ function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
       </header>
       <ToolOptions onTransform={(t) => engine.transform(t)} onDeselect={() => engine.deselect()} />
       <div className="editor-body">
-        <Toolbar onBeforeToolChange={() => engine.commitFloating()} />
+        <Toolbar onBeforeToolChange={() => engine.commitFloating()} collab={synced} />
         <main className="editor-main">
-          <CanvasView drawing={drawing} engine={engine} onReady={(api) => (view.current = api)} />
+          <CanvasView drawing={drawing} engine={engine} onReady={(api) => (view.current = api)} onHover={synced ? onHover : undefined}>
+            {synced && <>
+              <HeatmapLayer drawingId={rec.id} drawing={drawing} />
+              <CommentPins drawing={drawing} />
+              <PresenceLayer />
+            </>}
+          </CanvasView>
           <div className="status-bar">
             <span>{TOOL_INFO[tool].label}</span>
             <span>{zoom % 1 ? zoom.toFixed(1) : zoom}×</span>
@@ -400,12 +465,15 @@ function Editor({ open, synced }: { open: OpenDrawing; synced: boolean }) {
           <fieldset className="plain" disabled={readOnly}>
             <LayersPanel drawing={drawing} history={history} onCommit={onCommit} />
           </fieldset>
+          {synced && <CommentsPanel drawing={drawing} drawingId={rec.id} canModerate={!readOnly} isOwner={role === 'owner'} />}
         </aside>
       </div>
       {dialog?.kind === 'resize' && <ResizeDialog drawing={drawing} onApply={(l, fn) => { apply(l, fn); requestAnimationFrame(() => view.current?.fit()); }} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog width={drawing.width} height={drawing.height} onExport={exportPNG} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'share' && liveProject && <ShareDialog project={liveProject} drawingId={rec.id} canEdit={!readOnly} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'timelapse' && <TimelapseDialog drawingId={rec.id} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'history' && (
         <HistoryDialog drawingId={rec.id} canEdit={!readOnly} onClose={() => setDialog(null)}
           layerName={(lid) => drawing.layers().find((l) => l.id === lid)?.name ?? 'deleted layer'} />

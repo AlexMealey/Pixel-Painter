@@ -5,7 +5,7 @@ import type { IconName } from '../components/Icon';
 
 export type Tool =
   | 'pencil' | 'eraser' | 'bucket' | 'line' | 'rect' | 'ellipse' | 'select' | 'lasso' | 'wand'
-  | 'move' | 'picker' | 'shade' | 'dither' | 'gradient' | 'replace';
+  | 'move' | 'picker' | 'shade' | 'dither' | 'gradient' | 'replace' | 'comment';
 
 export const TOOL_INFO: Record<Tool, { label: string; icon: IconName; action: string }> = {
   pencil: { label: 'Pencil', icon: 'pencil', action: 'tool.pencil' },
@@ -23,6 +23,7 @@ export const TOOL_INFO: Record<Tool, { label: string; icon: IconName; action: st
   dither: { label: 'Dither', icon: 'dither', action: 'tool.dither' },
   gradient: { label: 'Gradient', icon: 'gradient', action: 'tool.gradient' },
   replace: { label: 'Replace colour', icon: 'replace', action: 'tool.replace' },
+  comment: { label: 'Comment', icon: 'comment', action: 'tool.comment' },
 };
 
 export interface EditorState {

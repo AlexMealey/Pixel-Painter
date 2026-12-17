@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { ReactNode, useEffect, useRef } from 'react';
 import * as Y from 'yjs';
 import { Drawing, Raster, RGBA, blendOver, brushOffsets } from '@pp/core';
 import { ToolEngine, PointerIn } from './engine';
@@ -15,9 +15,15 @@ interface Props {
   engine: ToolEngine;
   /** Registered so the editor can call fit() (e.g. on open and on "0"). */
   onReady?: (api: { fit: () => void; zoomBy: (dir: 1 | -1) => void }) => void;
+  /** Hovered pixel (canvas coordinates), or null when the pointer leaves. */
+  onHover?: (p: [number, number] | null) => void;
+  /** Overlays positioned over the canvas (cursors, comment pins, heatmap). */
+  children?: ReactNode;
 }
 
-export function CanvasView({ drawing, engine, onReady }: Props) {
+export function CanvasView({ drawing, engine, onReady, onHover, children }: Props) {
+  const hoverCb = useRef(onHover);
+  hoverCb.current = onHover;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -329,7 +335,7 @@ export function CanvasView({ drawing, engine, onReady }: Props) {
       if (e.pointerType === 'pen') lastPenTime = performance.now();
       const [ax, ay] = toArt(e);
       const hx = Math.floor(ax), hy = Math.floor(ay);
-      if (!hover || hover[0] !== hx || hover[1] !== hy) { hover = [hx, hy]; schedule(); }
+      if (!hover || hover[0] !== hx || hover[1] !== hy) { hover = [hx, hy]; schedule(); hoverCb.current?.(hover); }
       if (pan && e.pointerId === pan.id) {
         ed().set({ panX: pan.px + e.clientX - pan.sx, panY: pan.py + e.clientY - pan.sy });
         return;
@@ -403,7 +409,7 @@ export function CanvasView({ drawing, engine, onReady }: Props) {
         if (spaceDown) e.preventDefault();
       }
     };
-    const onLeave = () => { hover = null; schedule(); };
+    const onLeave = () => { hover = null; schedule(); hoverCb.current?.(null); };
     const noMenu = (e: Event) => e.preventDefault();
 
     canvas.addEventListener('pointerdown', onDown);
@@ -441,6 +447,7 @@ export function CanvasView({ drawing, engine, onReady }: Props) {
   return (
     <div ref={wrapRef} className="canvas-wrap">
       <canvas ref={canvasRef} className="canvas" />
+      {children && <div className="canvas-overlay">{children}</div>}
     </div>
   );
 }

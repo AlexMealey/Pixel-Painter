@@ -105,6 +105,7 @@ export function LoginPage() {
             {passkeysSupported() && (
               <button type="button" disabled={busy || !online} onClick={passkey}><Icon name="key" size={16} /> Sign in with a passkey</button>
             )}
+            <p className="muted small">Forgot your password? Ask the admin for a <a href="/reset" onClick={(e) => { e.preventDefault(); navigate('/reset'); }}>reset code</a>.</p>
             <p className="muted small">Accounts are invite-only. Have an invite code? <a href="/register" onClick={(e) => { e.preventDefault(); navigate('/register'); }}>Create your account</a></p>
           </form>
         )}

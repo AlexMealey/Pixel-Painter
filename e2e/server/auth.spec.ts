@@ -34,8 +34,9 @@ test('admin page creates invites shown once and lists users', async ({ page }) =
   await page.getByRole('button', { name: 'Admin', exact: true }).click();
   await page.getByLabel('Note (who it’s for)').fill('for e2e');
   await page.getByRole('button', { name: 'Create invite' }).click();
-  await expect(page.getByTestId('invite-code')).toBeVisible();
+  await expect(page.getByTestId('one-time-code')).toBeVisible();
   await expect(page.getByRole('cell', { name: 'for e2e' }).first()).toBeVisible();
+  await page.getByRole('tab', { name: 'Users' }).click();
   await expect(page.getByRole('cell', { name: /admin \(admin\)/ })).toBeVisible();
 });
 

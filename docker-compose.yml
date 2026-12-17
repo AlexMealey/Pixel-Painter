@@ -17,6 +17,7 @@ services:
       TRUST_PROXY: "1"
       PEPPER_FILE: /run/secrets/pp_pepper
       # BREACH_CHECK: "off"   # disable the Have I Been Pwned password check (it sends only 5 hash characters)
+      # DEFAULT_QUOTA_MB: "500" # storage per user for the projects they own (0 = unlimited; editable on the admin page)
     secrets:
       - pp_pepper
     volumes:

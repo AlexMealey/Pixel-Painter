@@ -272,6 +272,17 @@ export async function deleteDrawing(id: string, doRefresh = true, remote = true)
   if (doRefresh) await refresh();
 }
 
+/** Throw away this device's copy of a synced drawing (it is downloaded again from the server). */
+export async function resetLocalDrawing(id: string) {
+  const d = await db();
+  await d.delete('history', id);
+  await clearDocOutbox(id);
+  await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase(docName(id));
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  });
+}
+
 export async function moveDrawing(id: string, folderId: string | null) {
   await updateDrawingRec(id, { folderId });
 }

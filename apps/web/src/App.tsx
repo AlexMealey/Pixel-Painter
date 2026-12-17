@@ -3,6 +3,8 @@ import { usePath, navigate } from './router';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { SetupPage } from './pages/SetupPage';
+import { ResetPage } from './pages/ResetPage';
+import { PublicPage } from './pages/PublicPage';
 import { AdminPage } from './pages/AdminPage';
 import { ProjectBrowser } from './pages/ProjectBrowser';
 import { EditorPage } from './editor/Editor';
@@ -68,7 +70,10 @@ export function App() {
 
   let page;
   const m = path.match(/^\/app\/d\/([\w-]+)$/);
-  if (path === '/register') page = <RegisterPage />;
+  const share = path.match(/^\/s\/([\w-]+)$/);
+  if (share) page = <PublicPage token={share[1]} />;
+  else if (path === '/reset') page = <ResetPage />;
+  else if (path === '/register') page = <RegisterPage />;
   else if (path === '/setup') page = <SetupPage />;
   else if ((path.startsWith('/app') || path === '/admin') && !inside) page = <div className="center-page muted">Loading…</div>;
   else if (path === '/admin') page = <AdminPage />;

@@ -53,6 +53,8 @@ export class ToolEngine {
 
   /** Viewers can look, pick colours and select, but not change anything. */
   readOnly = false;
+  /** Set when the drawing supports comments: called with the dragged area (canvas pixels, inclusive). */
+  onCommentArea: ((x0: number, y0: number, x1: number, y1: number) => void) | null = null;
   private blocked(): boolean {
     if (this.readOnly) toast('You can view this drawing but not edit it');
     return this.readOnly;
@@ -77,8 +79,9 @@ export class ToolEngine {
     const mode: Mode = p.shift ? 'add' : p.ctrl ? 'subtract' : 'replace';
 
     if (tool === 'picker') return this.pick(x, y, button === 2 ? 'secondary' : 'primary');
-    if (!['select', 'lasso', 'wand'].includes(tool) && this.blocked()) return;
-    if (!['select', 'lasso', 'wand', 'move'].includes(tool)) {
+    if (tool === 'comment' && !this.onCommentArea) return;
+    if (!['select', 'lasso', 'wand', 'comment'].includes(tool) && this.blocked()) return;
+    if (!['select', 'lasso', 'wand', 'move', 'comment'].includes(tool)) {
       if (this.s.floating) this.commitFloating();
       const l = this.layer;
       if (!l) return;
@@ -109,7 +112,7 @@ export class ToolEngine {
       case 'line': case 'rect': case 'ellipse': case 'gradient':
         this.updateShapePreview(x, y, p);
         break;
-      case 'select':
+      case 'select': case 'comment':
         this.selectPreview = { kind: 'rect', x0: x, y0: y, x1: x, y1: y };
         break;
       case 'lasso':
@@ -146,7 +149,7 @@ export class ToolEngine {
       case 'line': case 'rect': case 'ellipse': case 'gradient':
         this.updateShapePreview(x, y, p);
         break;
-      case 'select':
+      case 'select': case 'comment':
         if (this.selectPreview?.kind === 'rect') { this.selectPreview.x1 = x; this.selectPreview.y1 = y; }
         break;
       case 'lasso':
@@ -198,6 +201,15 @@ export class ToolEngine {
         if (sp.x0 === sp.x1 && sp.y0 === sp.y1 && a.mode === 'replace') { this.deselect(); break; }
         const m = rectMask(this.drawing.width, this.drawing.height, sp.x0, sp.y0, sp.x1, sp.y1);
         this.setSelection(combineMasks(this.s.selection, m, a.mode));
+        break;
+      }
+      case 'comment': {
+        const sp = this.selectPreview;
+        this.selectPreview = null;
+        if (sp?.kind !== 'rect') break;
+        const clamp = (v: number, max: number) => Math.max(0, Math.min(max - 1, v));
+        const w = this.drawing.width, h = this.drawing.height;
+        this.onCommentArea?.(clamp(Math.min(sp.x0, sp.x1), w), clamp(Math.min(sp.y0, sp.y1), h), clamp(Math.max(sp.x0, sp.x1), w), clamp(Math.max(sp.y0, sp.y1), h));
         break;
       }
       case 'lasso': {

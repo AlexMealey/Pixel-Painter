@@ -41,6 +41,14 @@ const P = {
   cloudOff: <><path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z" /><path d="M4 4l16 16" /></>,
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
   device: <><rect x="6" y="3" width="12" height="18" rx="2" /><path d="M11 18h2" /></>,
+  comment: <><path d="M4 5h16v11H9l-5 4z" /><path d="M8 9h8M8 12h5" /></>,
+  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5" /><path d="M15 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2.4.7 4 2.4 4 5.2" /></>,
+  share: <><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6" /></>,
+  heat: <><path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5.5 1.5 1.5 1.5 3 1.5 3S13 8 12 3z" /></>,
+  play: <><path d="M7 5l12 7-12 7z" fill="currentColor" /></>,
+  pause: <><path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor" /></>,
+  check: <><path d="M5 12l5 5 9-10" /></>,
+  film: <><rect x="3" y="5" width="18" height="14" rx="1" /><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4" /></>,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof P;

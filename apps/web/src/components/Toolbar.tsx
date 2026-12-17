@@ -10,13 +10,13 @@ const GROUPS: Tool[][] = [
   ['select', 'lasso', 'wand', 'move'],
 ];
 
-export function Toolbar({ onBeforeToolChange }: { onBeforeToolChange: () => void }) {
+export function Toolbar({ onBeforeToolChange, collab = false }: { onBeforeToolChange: () => void; collab?: boolean }) {
   const tool = useEditor((s) => s.tool);
   const set = useEditor((s) => s.set);
   const bindings = useSettings((s) => s.bindings);
   return (
     <nav className="toolbar" aria-label="Tools">
-      {GROUPS.map((g, i) => (
+      {(collab ? [...GROUPS, ['comment'] as Tool[]] : GROUPS).map((g, i) => (
         <div key={i} className="tool-group">
           {g.map((t) => {
             const info = TOOL_INFO[t];

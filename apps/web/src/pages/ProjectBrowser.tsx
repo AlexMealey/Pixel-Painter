@@ -9,6 +9,7 @@ import { navigate } from '../router';
 import { useSession } from '../store/session';
 import { AccountDialog } from '../dialogs/AccountDialog';
 import { Modal } from '../dialogs/Modal';
+import { ShareDialog } from '../dialogs/ShareDialog';
 import { NewDrawingDialog, SettingsDialog } from '../dialogs/MiscDialogs';
 import { openFile, PXP_TYPE, baseName } from '../io/files';
 import { InstallButton } from '../components/Install';
@@ -67,7 +68,7 @@ export function ProjectBrowser() {
   const { projects, folders, drawings, loaded, refresh } = useLibrary();
   const [projectId, setProjectId] = useState<string | null>(() => localStorage.getItem('pp-last-project'));
   const [folderId, setFolderId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<'new' | 'settings' | 'account' | 'project' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'account' | 'project' | 'share' | null>(null);
   const { status, user, online } = useSession();
   const pulled = useLibrary((s) => s.pulled);
   const signedIn = status === 'user';
@@ -167,6 +168,7 @@ export function ProjectBrowser() {
                 </nav>
                 {signedIn && project.role && project.role !== 'owner' && <span className="badge small">{project.role} · shared by {project.ownerName}</span>}
                 <span className="spacer" />
+                {signedIn && !project.localOnly && <button onClick={() => setDialog('share')} title="People in this project"><Icon name="users" size={16} /> People</button>}
                 {canEdit && <>
                   <button className="primary" onClick={() => setDialog('new')}>+ New drawing</button>
                   <button onClick={() => { const n = prompt('Folder name'); if (n) createFolder(project.id, folderId, n); }}>+ Folder</button>
@@ -228,6 +230,7 @@ export function ProjectBrowser() {
       {dialog === 'new' && <NewDrawingDialog onClose={() => setDialog(null)} onCreate={(n, w, h) => { setDialog(null); newDrawing(n, w, h); }} />}
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog === 'account' && <AccountDialog onClose={() => setDialog(null)} />}
+      {dialog === 'share' && project && <ShareDialog project={project} canEdit={canEdit} onClose={() => setDialog(null)} />}
       {dialog === 'project' && <NewProjectDialog onClose={() => setDialog(null)} onCreate={async (n, localOnly) => { setDialog(null); setProjectId((await createProject(n, localOnly)).id); }} />}
     </div>
   );
