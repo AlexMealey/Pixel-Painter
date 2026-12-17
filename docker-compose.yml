@@ -1,0 +1,37 @@
+# Example deployment. Put it behind your reverse proxy (it terminates TLS and forwards to 127.0.0.1:8080).
+#   1. mkdir -p secrets && openssl rand -base64 48 > secrets/pepper.txt
+#      sudo chown 1000:1000 secrets/pepper.txt && chmod 400 secrets/pepper.txt
+#      Back this file up separately from the data volume: without it no password can be checked.
+#   2. Set PUBLIC_ORIGIN to the exact address people use (scheme + host, no trailing slash).
+#   3. docker compose up -d && docker compose logs pixel-painter   (the log shows the one-time admin setup link)
+services:
+  pixel-painter:
+    build: .
+    image: pixel-painter:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080" # only reachable through the proxy on this host
+    environment:
+      PUBLIC_ORIGIN: https://pixels.example.com
+      # how many proxies sit in front (or their IPs/CIDRs), so rate limits and logs see real client IPs
+      TRUST_PROXY: "1"
+      PEPPER_FILE: /run/secrets/pp_pepper
+      # BREACH_CHECK: "off"   # disable the Have I Been Pwned password check (it sends only 5 hash characters)
+    secrets:
+      - pp_pepper
+    volumes:
+      - pp-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+secrets:
+  pp_pepper:
+    file: ./secrets/pepper.txt
+
+volumes:
+  pp-data:

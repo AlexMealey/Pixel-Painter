@@ -1,0 +1,11 @@
+node_modules
+dist
+*.tsbuildinfo
+data/
+.env
+e2e/.data/
+secrets/
+test-results/
+playwright-report/
+*.log
+.DS_Store

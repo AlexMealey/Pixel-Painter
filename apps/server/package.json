@@ -1,0 +1,35 @@
+{
+  "name": "@pp/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc --noEmit -p . && node build.mjs",
+    "start": "node dist/server.mjs"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "ws": "^8.23.3"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "@node-rs/argon2": "^2.2.2",
+    "@pp/core": "^0.1.0",
+    "@simplewebauthn/server": "^14.2.1",
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.10",
+    "lib0": "^0.2.121",
+    "qrcode": "^1.5.4",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  }
+}

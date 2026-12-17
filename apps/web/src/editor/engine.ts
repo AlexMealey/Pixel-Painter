@@ -1,0 +1,515 @@
+import {
+  Drawing, Change, History, RGBA, Pt, Raster, line, constrainLine, shapeBox, rectPoints, ellipsePoints, isLCorner,
+  brushOffsets, symmetryPoints, wrap, floodMask, ditherOn, gradientT, lerpColor, shade, polygonMask, rectMask,
+  combineMasks, extract, flipH, flipV, rotate90, floatingMask, Floating, composite, encodePng, decodePng, maskBounds,
+} from '@pp/core';
+import { useEditor, Tool, toast } from './state';
+import { useSettings } from '../store/settings';
+
+export interface PointerIn {
+  /** Art-space coordinates (floating point). */
+  x: number;
+  y: number;
+  /** 0 = primary, 2 = secondary/right, 5 = pen eraser end */
+  button: number;
+  pressure: number;
+  pen: boolean;
+  shift: boolean;
+  ctrl: boolean;
+  alt: boolean;
+}
+
+type Mode = 'replace' | 'add' | 'subtract';
+
+const PAINT_TOOLS: Tool[] = ['pencil', 'eraser', 'shade', 'dither'];
+
+/** Internal clipboard (also mirrored to the system clipboard as PNG when allowed). */
+let clipboard: Floating | null = null;
+
+/**
+ * Turns pointer input into document edits for the active layer/frame. One stroke = one Change =
+ * one undo step. Shapes, gradients and selections show a preview until the pointer is released.
+ */
+export class ToolEngine {
+  /** Pixel preview for shape-like tools: canvas index -> colour (0 = erase). */
+  preview: Map<number, RGBA> | null = null;
+  /** Outline preview for selection tools, in art coordinates. */
+  selectPreview: { kind: 'rect'; x0: number; y0: number; x1: number; y1: number } | { kind: 'lasso'; pts: Pt[] } | null = null;
+
+  private active: null | {
+    tool: Tool; change: Change | null; color: RGBA; start: Pt; last: Pt; path: Pt[];
+    original: Map<number, RGBA>; touched: Set<number>; shift: boolean; ctrl: boolean; alt: boolean;
+    pressure: number; pen: boolean; mode: Mode; moveFrom?: Pt; secondaryBtn: boolean;
+  } = null;
+  private floatingChange: Change | null = null;
+  private lastPoint: Pt | null = null;
+
+  constructor(readonly drawing: Drawing, readonly history: History, private onCommit: () => void) {}
+
+  private get s() { return useEditor.getState(); }
+  private get layer() { return this.drawing.layers().find((l) => l.id === this.s.layerId); }
+
+  get busy() { return this.active !== null; }
+
+  /** Viewers can look, pick colours and select, but not change anything. */
+  readOnly = false;
+  private blocked(): boolean {
+    if (this.readOnly) toast('You can view this drawing but not edit it');
+    return this.readOnly;
+  }
+
+  // ---------------------------------------------------------------- pointer
+
+  down(p: PointerIn) {
+    if (this.active) return;
+    const settings = useSettings.getState();
+    let tool = this.s.tool;
+    const button = p.button;
+    if (p.pen && settings.tablet) {
+      if (button === 5) tool = 'eraser';
+      else if (button === 2) {
+        if (settings.barrel === 'picker') tool = 'picker';
+        else if (settings.barrel === 'eraser') tool = 'eraser';
+      }
+    }
+    if (p.alt && tool !== 'move') tool = 'picker';
+    const x = Math.floor(p.x), y = Math.floor(p.y);
+    const mode: Mode = p.shift ? 'add' : p.ctrl ? 'subtract' : 'replace';
+
+    if (tool === 'picker') return this.pick(x, y, button === 2 ? 'secondary' : 'primary');
+    if (!['select', 'lasso', 'wand'].includes(tool) && this.blocked()) return;
+    if (!['select', 'lasso', 'wand', 'move'].includes(tool)) {
+      if (this.s.floating) this.commitFloating();
+      const l = this.layer;
+      if (!l) return;
+      if (l.locked) return toast('This layer is locked');
+      if (!l.visible) return toast('This layer is hidden');
+    }
+    const color = tool === 'eraser' ? 0 : button === 2 ? this.s.secondary : this.s.primary;
+    const pressure = p.pen && settings.tablet ? p.pressure : 1;
+    this.active = {
+      tool, change: null, color, start: [x, y], last: [x, y], path: [[x, y]], original: new Map(), touched: new Set(),
+      shift: p.shift, ctrl: p.ctrl, alt: p.alt, pressure, pen: p.pen, mode, secondaryBtn: button === 2,
+    };
+    const a = this.active;
+
+    switch (tool) {
+      case 'pencil': case 'eraser': case 'shade': case 'dither': {
+        a.change = this.drawing.change({ tool, layerId: this.s.layerId, frameId: this.s.frameId });
+        if (p.shift && this.lastPoint && (tool === 'pencil' || tool === 'eraser')) {
+          for (const [lx, ly] of line(this.lastPoint[0], this.lastPoint[1], x, y)) this.plot(lx, ly);
+        } else this.plot(x, y);
+        break;
+      }
+      case 'bucket': case 'replace': {
+        this.fill(x, y, color, tool === 'replace' ? false : !p.shift && this.s.contiguous, tool);
+        this.active = null;
+        break;
+      }
+      case 'line': case 'rect': case 'ellipse': case 'gradient':
+        this.updateShapePreview(x, y, p);
+        break;
+      case 'select':
+        this.selectPreview = { kind: 'rect', x0: x, y0: y, x1: x, y1: y };
+        break;
+      case 'lasso':
+        this.selectPreview = { kind: 'lasso', pts: [[x, y]] };
+        break;
+      case 'wand': {
+        const r = this.drawing.readRaster(this.s.layerId, this.s.frameId);
+        const m = floodMask(r, x, y, this.s.tolerance, this.s.contiguous);
+        this.setSelection(combineMasks(this.s.selection, m, mode));
+        this.active = null;
+        break;
+      }
+      case 'move': {
+        if (!this.s.floating && !this.lift()) { this.active = null; return; }
+        a.moveFrom = [x, y];
+        break;
+      }
+    }
+    this.s.redraw();
+  }
+
+  move(p: PointerIn) {
+    const a = this.active;
+    if (!a) return;
+    const x = Math.floor(p.x), y = Math.floor(p.y);
+    if (p.pen && useSettings.getState().tablet) a.pressure = p.pressure;
+    switch (a.tool) {
+      case 'pencil': case 'eraser': case 'shade': case 'dither': {
+        if (x === a.last[0] && y === a.last[1]) return;
+        const seg = line(a.last[0], a.last[1], x, y).slice(1);
+        for (const [lx, ly] of seg) this.plot(lx, ly);
+        break;
+      }
+      case 'line': case 'rect': case 'ellipse': case 'gradient':
+        this.updateShapePreview(x, y, p);
+        break;
+      case 'select':
+        if (this.selectPreview?.kind === 'rect') { this.selectPreview.x1 = x; this.selectPreview.y1 = y; }
+        break;
+      case 'lasso':
+        if (this.selectPreview?.kind === 'lasso') {
+          const pts = this.selectPreview.pts, lp = pts[pts.length - 1];
+          if (lp[0] !== x || lp[1] !== y) pts.push([x, y]);
+        }
+        break;
+      case 'move': {
+        const f = this.s.floating;
+        if (!f || !a.moveFrom) break;
+        const dx = x - a.moveFrom[0], dy = y - a.moveFrom[1];
+        if (dx || dy) {
+          a.moveFrom = [x, y];
+          this.s.set({ floating: { ...f, x: f.x + dx, y: f.y + dy } });
+        }
+        break;
+      }
+    }
+    a.last = [x, y];
+    this.s.redraw();
+  }
+
+  up() {
+    const a = this.active;
+    if (!a) return;
+    this.active = null;
+    switch (a.tool) {
+      case 'pencil': case 'eraser': case 'shade': case 'dither':
+        this.lastPoint = a.last;
+        this.finish(a.change!, a.tool, a.tool === 'pencil' || a.tool === 'dither' ? a.color : null);
+        break;
+      case 'line': case 'rect': case 'ellipse': case 'gradient': {
+        const prev = this.preview;
+        this.preview = null;
+        if (prev && prev.size) {
+          const c = this.drawing.change({ tool: a.tool, layerId: this.s.layerId, frameId: this.s.frameId });
+          const w = this.drawing.width;
+          c.run(() => { for (const [i, col] of prev) c.setPixel(this.s.layerId, this.s.frameId, i % w, (i / w) | 0, col); });
+          this.lastPoint = a.last;
+          this.finish(c, a.tool, a.tool === 'gradient' ? null : a.color);
+        }
+        break;
+      }
+      case 'select': {
+        const sp = this.selectPreview;
+        this.selectPreview = null;
+        if (sp?.kind !== 'rect') break;
+        if (sp.x0 === sp.x1 && sp.y0 === sp.y1 && a.mode === 'replace') { this.deselect(); break; }
+        const m = rectMask(this.drawing.width, this.drawing.height, sp.x0, sp.y0, sp.x1, sp.y1);
+        this.setSelection(combineMasks(this.s.selection, m, a.mode));
+        break;
+      }
+      case 'lasso': {
+        const sp = this.selectPreview;
+        this.selectPreview = null;
+        if (sp?.kind !== 'lasso') break;
+        if (sp.pts.length < 3) { if (a.mode === 'replace') this.deselect(); break; }
+        this.setSelection(combineMasks(this.s.selection, polygonMask(this.drawing.width, this.drawing.height, sp.pts), a.mode));
+        break;
+      }
+    }
+    this.s.redraw();
+  }
+
+  cancel() {
+    if (!this.active) return;
+    const a = this.active;
+    this.active = null;
+    this.preview = null;
+    this.selectPreview = null;
+    if (a.change && !a.change.empty) this.finish(a.change, a.tool, null);
+    this.s.redraw();
+  }
+
+  // ---------------------------------------------------------------- painting
+
+  /** Paint the brush at (x, y), applying size, pressure, symmetry, tiling and the selection mask. */
+  private plot(x: number, y: number) {
+    const a = this.active!;
+    const s = this.s;
+    const d = this.drawing;
+    const settings = useSettings.getState();
+    const w = d.width, h = d.height;
+    let size = s.brushSize;
+    let ditherLevel = s.ditherLevel;
+    if (a.pen && settings.tablet) {
+      if (settings.pressure === 'size') size = Math.max(1, Math.round(s.brushSize * a.pressure));
+      if (settings.pressure === 'dither') ditherLevel = Math.max(1, Math.round(16 * a.pressure));
+    }
+    const centres: Pt[] = symmetryPoints(x, y, { horizontal: s.symH, vertical: s.symV, width: w, height: h });
+    const targets: Pt[] = [];
+    for (const [cx, cy] of centres)
+      for (const [ox, oy] of brushOffsets(size, s.brushShape)) {
+        let px = cx + ox, py = cy + oy;
+        if (s.tileDraw) [px, py] = wrap(px, py, w, h);
+        targets.push([px, py]);
+      }
+    const c = a.change!;
+    const { layerId, frameId } = s;
+    c.run(() => {
+      for (const [px, py] of targets) {
+        if (px < 0 || py < 0 || px >= w || py >= h) continue;
+        const i = py * w + px;
+        if (s.selection && !s.selection[i]) continue;
+        if (!a.original.has(i)) a.original.set(i, d.getPixel(layerId, frameId, px, py));
+        let col = a.color;
+        if (a.tool === 'shade') {
+          if (a.touched.has(i)) continue;
+          a.touched.add(i);
+          const cur = d.getPixel(layerId, frameId, px, py);
+          if ((cur & 255) === 0) continue;
+          col = shade(cur, a.secondaryBtn ? -s.shadeAmount : s.shadeAmount, s.shadeHueShift);
+        } else if (a.tool === 'dither') {
+          if (!ditherOn(px, py, ditherLevel)) continue;
+        }
+        c.setPixel(layerId, frameId, px, py, col);
+      }
+    });
+    // pixel-perfect: drop the middle of an L-shaped turn (1px brushes only)
+    if (s.pixelPerfect && size === 1 && (a.tool === 'pencil' || a.tool === 'eraser')) {
+      const path = a.path;
+      const lp = path[path.length - 1];
+      if (lp[0] !== x || lp[1] !== y) path.push([x, y]);
+      if (path.length >= 3 && isLCorner(path[path.length - 3], path[path.length - 2], path[path.length - 1])) {
+        const [mx, my] = path[path.length - 2];
+        c.run(() => {
+          for (const [cx, cy] of symmetryPoints(mx, my, { horizontal: s.symH, vertical: s.symV, width: w, height: h })) {
+            const [px, py] = s.tileDraw ? wrap(cx, cy, w, h) : [cx, cy];
+            const i = py * w + px;
+            if (a.original.has(i)) c.setPixel(layerId, frameId, px, py, a.original.get(i)!);
+          }
+        });
+        path.splice(path.length - 2, 1);
+      }
+    }
+  }
+
+  private fill(x: number, y: number, color: RGBA, contiguous: boolean, tool: Tool) {
+    const d = this.drawing, s = this.s;
+    if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
+    const r = d.readRaster(s.layerId, s.frameId);
+    const m = floodMask(r, x, y, s.tolerance, contiguous, s.selection);
+    const c = d.change({ tool, layerId: s.layerId, frameId: s.frameId });
+    c.run(() => { for (let i = 0; i < m.length; i++) if (m[i]) c.setPixel(s.layerId, s.frameId, i % d.width, (i / d.width) | 0, color); });
+    this.finish(c, tool, color);
+  }
+
+  private updateShapePreview(x: number, y: number, p: PointerIn) {
+    const a = this.active!;
+    const s = this.s;
+    const d = this.drawing;
+    const w = d.width, h = d.height;
+    const [sx, sy] = a.start;
+    let pts: Pt[] = [];
+    const prev = new Map<number, RGBA>();
+    if (a.tool === 'line') {
+      const [ex, ey] = p.shift ? constrainLine(sx, sy, x, y) : [x, y];
+      a.last = [ex, ey];
+      for (const [lx, ly] of line(sx, sy, ex, ey))
+        for (const [ox, oy] of brushOffsets(s.brushSize, s.brushShape)) pts.push([lx + ox, ly + oy]);
+    } else if (a.tool === 'rect' || a.tool === 'ellipse') {
+      const box = shapeBox(sx, sy, x, y, p.shift, p.ctrl && p.shift);
+      pts = a.tool === 'rect' ? rectPoints(box, s.filled) : ellipsePoints(box, s.filled);
+    } else if (a.tool === 'gradient') {
+      const p1: Pt = p.shift ? constrainLine(sx, sy, x, y) : [x, y];
+      for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+        const i = py * w + px;
+        if (s.selection && !s.selection[i]) continue;
+        prev.set(i, lerpColor(s.primary, s.secondary, gradientT(px, py, a.start, p1, s.gradientSteps, s.gradientDither)));
+      }
+      this.preview = prev;
+      return;
+    }
+    for (const [bx, by] of pts)
+      for (const [cx, cy] of symmetryPoints(bx, by, { horizontal: s.symH, vertical: s.symV, width: w, height: h })) {
+        const [px, py] = s.tileDraw ? wrap(cx, cy, w, h) : [cx, cy];
+        if (px < 0 || py < 0 || px >= w || py >= h) continue;
+        const i = py * w + px;
+        if (s.selection && !s.selection[i]) continue;
+        prev.set(i, a.color);
+      }
+    this.preview = prev;
+  }
+
+  private pick(x: number, y: number, which: 'primary' | 'secondary') {
+    const d = this.drawing;
+    if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
+    const layers = d.layers();
+    const flat = composite(1, 1, layers.map((l) => ({
+      raster: new Raster(1, 1, Uint32Array.of(d.getPixel(l.id, this.s.frameId, x, y))), opacity: l.opacity, visible: l.visible,
+    })));
+    const c = flat.data[0];
+    if ((c & 255) === 0) return;
+    this.s.setColor(which, (c | 255) >>> 0);
+  }
+
+  private finish(c: Change, tool: Tool | 'delete', usedColor: RGBA | null) {
+    if (c.empty) return;
+    this.history.push({ label: tool, time: Date.now(), info: c.info, ops: c.ops() });
+    if (usedColor !== null && PAINT_TOOLS.concat(['bucket', 'line', 'rect', 'ellipse', 'replace']).includes(tool as Tool))
+      this.s.useColor(usedColor, useSettings.getState().recentMax);
+    this.onCommit();
+  }
+
+  // ---------------------------------------------------------------- selection & clipboard
+
+  private setSelection(m: Uint8Array | null) {
+    this.s.set({ selection: m && maskBounds(m, this.drawing.width, this.drawing.height) ? m : null });
+  }
+
+  selectAll() {
+    this.commitFloating();
+    this.setSelection(new Uint8Array(this.drawing.width * this.drawing.height).fill(1));
+    this.s.redraw();
+  }
+
+  /** Commit any floating piece and clear the selection. */
+  deselect() {
+    this.commitFloating();
+    this.s.set({ selection: null });
+    this.s.redraw();
+  }
+
+  /** Lift the selected pixels (or the whole layer) into a floating piece that can be moved/transformed. */
+  lift(): boolean {
+    if (this.blocked()) return false;
+    const s = this.s, d = this.drawing;
+    if (s.floating) return true;
+    const l = this.layer;
+    if (!l || l.locked) { toast('This layer is locked'); return false; }
+    const r = d.readRaster(s.layerId, s.frameId);
+    const mask = s.selection ?? new Uint8Array(d.width * d.height).fill(1);
+    const f = extract(r, mask);
+    if (!f) return false;
+    const c = d.change({ tool: 'move', layerId: s.layerId, frameId: s.frameId });
+    c.run(() => { for (let i = 0; i < mask.length; i++) if (mask[i]) c.setPixel(s.layerId, s.frameId, i % d.width, (i / d.width) | 0, 0); });
+    this.floatingChange = c;
+    s.set({ floating: f });
+    return true;
+  }
+
+  /** Stamp the floating piece back onto the layer as one undo step (together with its lift). */
+  commitFloating() {
+    const s = this.s, d = this.drawing;
+    const f = s.floating;
+    if (!f) return;
+    const c = this.floatingChange ?? d.change({ tool: 'paste', layerId: s.layerId, frameId: s.frameId });
+    c.run(() => {
+      for (let y = 0; y < f.raster.height; y++) for (let x = 0; x < f.raster.width; x++) {
+        const col = f.raster.data[y * f.raster.width + x];
+        if (col & 255) c.setPixel(s.layerId, s.frameId, x + f.x, y + f.y, col);
+      }
+    });
+    this.floatingChange = null;
+    s.set({ floating: null, selection: floatingMask(f, d.width, d.height) });
+    this.finish(c, 'move', null);
+    s.redraw();
+  }
+
+  transform(kind: 'flipH' | 'flipV' | 'rotate') {
+    if (this.blocked()) return;
+    if (!this.s.floating && !this.lift()) return;
+    const f = this.s.floating!;
+    const r = kind === 'flipH' ? flipH(f.raster) : kind === 'flipV' ? flipV(f.raster) : rotate90(f.raster);
+    const nx = f.x + Math.floor((f.raster.width - r.width) / 2), ny = f.y + Math.floor((f.raster.height - r.height) / 2);
+    this.s.set({ floating: { raster: r, x: nx, y: ny } });
+    this.s.redraw();
+  }
+
+  nudge(dx: number, dy: number) {
+    if (this.blocked()) return;
+    if (!this.s.floating && !this.lift()) return;
+    const f = this.s.floating!;
+    this.s.set({ floating: { ...f, x: f.x + dx, y: f.y + dy } });
+    this.s.redraw();
+  }
+
+  private currentPiece(): Floating | null {
+    const s = this.s, d = this.drawing;
+    if (s.floating) return { raster: s.floating.raster.clone(), x: s.floating.x, y: s.floating.y };
+    const r = d.readRaster(s.layerId, s.frameId);
+    return extract(r, s.selection ?? new Uint8Array(d.width * d.height).fill(1));
+  }
+
+  async copy() {
+    const piece = this.currentPiece();
+    if (!piece) return;
+    clipboard = piece;
+    try {
+      const png = encodePng(piece.raster);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]);
+    } catch { /* system clipboard is optional */ }
+    toast('Copied');
+  }
+
+  async cut() {
+    if (this.blocked()) return;
+    await this.copy();
+    this.deleteSelection();
+  }
+
+  deleteSelection() {
+    if (this.blocked()) return;
+    const s = this.s, d = this.drawing;
+    if (s.floating) {
+      const c = this.floatingChange;
+      this.floatingChange = null;
+      s.set({ floating: null });
+      if (c) this.finish(c, 'move', null);
+      s.redraw();
+      return;
+    }
+    if (!s.selection) return;
+    const l = this.layer;
+    if (!l || l.locked) return toast('This layer is locked');
+    const c = d.change({ tool: 'delete', layerId: s.layerId, frameId: s.frameId });
+    const m = s.selection;
+    c.run(() => { for (let i = 0; i < m.length; i++) if (m[i]) c.setPixel(s.layerId, s.frameId, i % d.width, (i / d.width) | 0, 0); });
+    this.finish(c, 'delete', null);
+  }
+
+  /** Paste from the internal clipboard, or a PNG from the system clipboard. */
+  async paste(): Promise<'pasted' | 'image' | 'empty'> {
+    if (this.blocked()) return 'empty';
+    let piece = clipboard;
+    try {
+      const items = await navigator.clipboard.read();
+      for (const it of items) if (it.types.includes('image/png')) {
+        const r = decodePng(new Uint8Array(await (await it.getType('image/png')).arrayBuffer()));
+        const same = piece && piece.raster.width === r.width && piece.raster.height === r.height && piece.raster.data.every((v, i) => v === r.data[i]);
+        if (!same) {
+          if (r.width > this.drawing.width || r.height > this.drawing.height) return 'image';
+          piece = { raster: r, x: 0, y: 0 };
+        }
+      }
+    } catch { /* fall back to the internal clipboard */ }
+    if (!piece) return 'empty';
+    this.pasteFloating({ raster: piece.raster.clone(), x: piece.x, y: piece.y });
+    return 'pasted';
+  }
+
+  pasteFloating(piece: Floating) {
+    this.commitFloating();
+    const d = this.drawing;
+    const x = Math.max(0, Math.min(piece.x, d.width - piece.raster.width));
+    const y = Math.max(0, Math.min(piece.y, d.height - piece.raster.height));
+    this.floatingChange = d.change({ tool: 'paste', layerId: this.s.layerId, frameId: this.s.frameId });
+    this.s.set({ floating: { ...piece, x, y }, selection: null, tool: 'move' });
+    this.s.redraw();
+  }
+
+  undo() {
+    if (this.blocked()) return;
+    if (this.active) return;
+    this.commitFloating();
+    if (this.history.undo(this.drawing)) this.onCommit();
+  }
+
+  redo() {
+    if (this.blocked()) return;
+    if (this.active) return;
+    this.commitFloating();
+    if (this.history.redo(this.drawing)) this.onCommit();
+  }
+}
