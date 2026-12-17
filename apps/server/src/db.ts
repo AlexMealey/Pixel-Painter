@@ -151,6 +151,48 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX snapshots_drawing ON snapshots(drawing_id, id);
   `,
+  // 2: phase 3 (collaboration + admin)
+  `
+  -- absolute pixel coordinates touched by each edit (int16 x,y pairs), for heatmaps; NULL when too many
+  ALTER TABLE edit_log ADD COLUMN pixels BLOB;
+  CREATE TABLE comments (
+    id TEXT PRIMARY KEY,
+    drawing_id TEXT NOT NULL REFERENCES drawings(id) ON DELETE CASCADE,
+    thread_id TEXT REFERENCES comments(id) ON DELETE CASCADE,  -- NULL for the first comment of a thread
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    ax INTEGER, ay INTEGER, w INTEGER, h INTEGER,              -- pinned area (absolute pixel coordinates), threads only
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    edited_at INTEGER,
+    resolved_at INTEGER,
+    resolved_by TEXT REFERENCES users(id) ON DELETE SET NULL
+  );
+  CREATE INDEX comments_drawing ON comments(drawing_id, created_at);
+  CREATE TABLE share_links (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    drawing_id TEXT NOT NULL REFERENCES drawings(id) ON DELETE CASCADE,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    views INTEGER NOT NULL DEFAULT 0,
+    last_viewed_at INTEGER
+  );
+  CREATE INDEX share_links_drawing ON share_links(drawing_id);
+  CREATE TABLE password_resets (
+    id TEXT PRIMARY KEY,
+    code_hash TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+  );
+  ALTER TABLE users ADD COLUMN quota_mb INTEGER;  -- NULL: the server default
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE INDEX audit_kind ON audit_log(kind, time);
+  CREATE INDEX audit_user ON audit_log(user_id, time);
+  `,
 ];
 
 export function openDb(dataDir: string | ':memory:'): DB {
@@ -176,4 +218,12 @@ function migrate(db: DB) {
 export function audit(db: DB, kind: string, userId: string | null, ip: string | null, detail?: Record<string, unknown>) {
   db.prepare('INSERT INTO audit_log (time, user_id, kind, ip, detail) VALUES (?, ?, ?, ?, ?)')
     .run(Date.now(), userId, kind, ip, detail ? JSON.stringify(detail) : null);
+}
+
+export function getSetting(db: DB, key: string): string | null {
+  return (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
+}
+
+export function setSetting(db: DB, key: string, value: string) {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 }

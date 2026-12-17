@@ -5,6 +5,7 @@ import type { Config } from './config.js';
 import { DB, audit } from './db.js';
 import { bad, requireUser } from './auth.js';
 import type { Rooms } from './sync.js';
+import { QUOTA_ERROR } from './quota.js';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 const RANK: Record<Role, number> = { viewer: 1, editor: 2, owner: 3 };
@@ -130,6 +131,10 @@ export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, room
       const existing = db.prepare('SELECT project_id FROM drawings WHERE id = ?').get(id) as { project_id: string } | undefined;
       if (existing && existing.project_id !== projectId) return bad(reply, 400, 'Drawings cannot move between projects.');
       if (folderId && !db.prepare('SELECT 1 FROM folders WHERE id = ? AND project_id = ?').get(folderId, projectId)) return bad(reply, 400, 'Folder not found.');
+      if (!existing) {
+        const owner = (db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(projectId) as { owner_id: string }).owner_id;
+        if (rooms.quotas.over(owner)) return bad(reply, 507, QUOTA_ERROR);
+      }
       const now = Date.now();
       db.prepare(`INSERT INTO drawings (id, project_id, folder_id, name, width, height, created_by, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -194,7 +199,9 @@ export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, room
   });
 
   app.post<{ Params: { id: string }; Body: { label?: string } }>('/api/drawings/:id/snapshots', async (req, reply) => {
-    if (!access(req, reply, 'editor')) return;
+    const a = access(req, reply, 'editor'); if (!a) return;
+    const owner = (db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(a.drawing.project_id) as { owner_id: string }).owner_id;
+    if (rooms.quotas.over(owner)) return bad(reply, 507, QUOTA_ERROR);
     const label = typeof req.body?.label === 'string' ? req.body.label.slice(0, 80) : null;
     const id = await rooms.snapshot(req.params.id, req.user!.id, label || 'Saved version');
     return { id };

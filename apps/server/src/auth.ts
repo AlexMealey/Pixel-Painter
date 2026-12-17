@@ -199,6 +199,33 @@ export function registerAuth(app: FastifyInstance, db: DB, cfg: Config) {
     return createSession(req, reply, id, 'password');
   });
 
+  /** Choose a new password with a one-time reset code from the admin. Signs out every session. */
+  app.post<{ Body: { code: string; password: string } }>('/api/auth/reset', authLimit, async (req, reply) => {
+    const { code, password } = req.body ?? ({} as never);
+    if (typeof code !== 'string' || typeof password !== 'string') return bad(reply, 400, 'Enter the reset code and a new password.');
+    const r = db.prepare('SELECT id, user_id, expires_at, used_at FROM password_resets WHERE code_hash = ?').get(sha256(normalizeInvite(code))) as
+      { id: string; user_id: string; expires_at: number; used_at: number | null } | undefined;
+    if (!r || r.used_at || r.expires_at < Date.now()) {
+      audit(db, 'password_reset_invalid', null, req.ip);
+      return bad(reply, 400, 'That reset code is invalid, used or expired.');
+    }
+    const u = getUser.get(r.user_id) as UserRow;
+    const p = passwordProblem(password, u.username) ?? ((await isBreached(password, cfg.breachCheck)) ? 'That password has appeared in a data breach. Please choose another one.' : null);
+    if (p) return bad(reply, 400, p);
+    const hash = await hashPassword(password, cfg.pepper);
+    const claimed = db.transaction(() => {
+      if (db.prepare('UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL').run(Date.now(), r.id).changes !== 1) return false;
+      db.prepare('UPDATE users SET password_hash = ?, pepper_version = ? WHERE id = ?').run(hash, cfg.pepperVersion, u.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+      db.prepare('DELETE FROM login_failures WHERE key = ?').run('u:' + u.username.toLowerCase());
+      return true;
+    })();
+    if (!claimed) return bad(reply, 400, 'That reset code is invalid, used or expired.');
+    events.emit('user-sessions-ended', u.id);
+    audit(db, 'password_reset', u.id, req.ip);
+    return { ok: true, username: u.username };
+  });
+
   // ---------------------------------------------------------------- password login (+ TOTP step)
 
   app.post<{ Body: { username: string; password: string } }>('/api/auth/login', authLimit, async (req, reply) => {

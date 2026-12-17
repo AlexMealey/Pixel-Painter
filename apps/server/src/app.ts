@@ -11,7 +11,9 @@ import type { DB } from './db.js';
 import { registerAuth } from './auth.js';
 import { registerAdmin } from './admin.js';
 import { registerProjects } from './projects.js';
+import { registerCollab } from './collab.js';
 import { registerSync, Rooms } from './sync.js';
+import { Quotas } from './quota.js';
 
 export async function buildApp(cfg: Config, db: DB, opts: { logger?: boolean } = {}): Promise<{ app: FastifyInstance; rooms: Rooms }> {
   const app = Fastify({
@@ -58,9 +60,11 @@ export async function buildApp(cfg: Config, db: DB, opts: { logger?: boolean } =
 
   app.get('/api/health', async () => ({ ok: true }));
   registerAuth(app, db, cfg);
-  registerAdmin(app, db, cfg);
-  const rooms = registerSync(app, db, cfg);
+  const quotas = new Quotas(db, cfg);
+  const rooms = registerSync(app, db, cfg, quotas);
+  registerAdmin(app, db, cfg, rooms);
   registerProjects(app, db, cfg, rooms);
+  registerCollab(app, db, rooms);
 
   if (cfg.staticDir && existsSync(join(cfg.staticDir, 'index.html'))) {
     await app.register(fastifyStatic, {

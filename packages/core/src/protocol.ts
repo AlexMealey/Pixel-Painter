@@ -6,13 +6,47 @@ import * as Y from 'yjs';
  *   [MSG_EDIT][varString EditMeta JSON][varUint8Array update]  client -> server: a local edit with log metadata
  *   [MSG_ACK][varUint seq]                                     server -> client: edit stored (outbox can drop it)
  *   [MSG_ERROR][varString code][varString message]             server -> client
- *   [MSG_AWARENESS][...]                                       reserved for presence (phase 3)
+ *   [MSG_AWARENESS][varUint8Array y-protocols awareness update] both ways: presence (cursors). The server
+ *                                                              stamps each state with the sender's real identity.
+ *   [MSG_NOTIFY][varString kind][varString JSON]               server -> client: something besides the doc changed
+ *                                                              (kind 'comments' or 'access')
  */
 export const MSG_SYNC = 0;
 export const MSG_AWARENESS = 1;
 export const MSG_EDIT = 2;
 export const MSG_ACK = 3;
 export const MSG_ERROR = 4;
+export const MSG_NOTIFY = 5;
+
+/** What each client shares about itself in a drawing (Yjs awareness state). */
+export interface PresenceState {
+  /** Hovered pixel, canvas-relative, or null when the pointer is off the canvas. */
+  cursor: [number, number] | null;
+  tool: string;
+  /** Primary colour, RGBA uint32. */
+  color: number;
+  /** Set by the server from the signed-in session; anything a client sends here is replaced. */
+  user?: { id: string; name: string; hue: number };
+}
+
+/** Keep only the known, bounded fields of a client's presence state. */
+export function sanitizePresence(raw: unknown): Omit<PresenceState, 'user'> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const c = r.cursor;
+  const cursor = Array.isArray(c) && c.length === 2 && c.every((n) => Number.isInteger(n) && Math.abs(n as number) <= 100_000)
+    ? [c[0] as number, c[1] as number] as [number, number] : null;
+  const tool = typeof r.tool === 'string' ? r.tool.slice(0, 24) : '';
+  const color = Number.isInteger(r.color) && (r.color as number) >= 0 && (r.color as number) <= 0xffffffff ? (r.color as number) : 0;
+  return { cursor, tool, color };
+}
+
+/** Stable per-user hue for cursors, avatars and heatmaps. */
+export function userHue(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
 
 export interface EditMeta {
   /** Client-side sequence number, echoed in MSG_ACK. */
