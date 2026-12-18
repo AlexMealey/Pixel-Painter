@@ -151,6 +151,20 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 - **Isometric box** (Shift+B): drag over tiles to draw a box standing on them, or a flat tile with height 0.
   Filled boxes get a lighter top and two darker sides.
 
+## Painting on the 3D model
+
+Skins, mobs and blocks can be edited on the flat map or directly on the model; both show the same drawing.
+
+- **View**: 2D, Split or 3D (keys 1, 2 and 3), and full screen (Shift+F, Esc to leave) with just the tools and colours.
+- **Paint** with the pencil, eraser, shade, dither, bucket, replace and eyedropper. A stroke can run over an edge of
+  the model; the brush and the bucket never spill onto an unrelated part of the texture. Shapes, selections and Move
+  work on the map.
+- **Turn** the model by dragging beside it, with the middle button or with Space held (Shift moves it instead). The
+  wheel zooms. On a touch screen, two fingers turn and zoom.
+- **Body / Outer** chooses what you paint: the outer layer fades while you paint the body under it. **Parts** can be
+  hidden to reach the insides of arms and legs, and **Mirror on model** paints both sides at once, also from the map.
+- **3D model** in the Minecraft panel gives any drawing of the right size a model, for example an imported skin.
+
 ## What works in Phase 4
 
 - **Animation**: a timeline under the canvas with frame thumbnails; add, duplicate, reorder and delete
@@ -167,7 +181,7 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
   canvas (Shift+L).
 - **3D preview** in the Minecraft panel: skins and mobs as their real model (outer layer on or off), and block
   textures as a cube whose top and bottom can come from other drawings. It turns with the mouse or a finger
-  and updates while you draw. It uses CSS 3D, so it needs no WebGL and works offline.
+  and updates while you draw; it also opens large (see above). It uses CSS 3D, so it needs no WebGL and works offline.
 - **Resource packs** (Resource pack button in the project, or from the editor): choose the Minecraft version
   (pack format, or type your own number), description and icon, and give drawings texture paths such as
   `block/stone`. Drawings with several frames become animated textures (`.png.mcmeta` timing in game

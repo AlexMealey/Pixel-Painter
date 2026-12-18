@@ -157,6 +157,27 @@ export function ColorPanel() {
   );
 }
 
+/** One row of colours for full screen: current, recent and the active palette. */
+export function ColorStrip() {
+  const { primary, secondary, recent, activePaletteId, set, swap } = useEditor();
+  const palettes = useLibrary((s) => s.palettes);
+  const palette = [...BUILTIN_PALETTES, ...palettes].find((p) => p.id === activePaletteId) ?? BUILTIN_PALETTES[1];
+  const [r, g, b, a] = unpack(primary);
+  const list = (colors: RGBA[]) => colors.map((c, i) => (
+    <Swatch key={i + ':' + c} c={c} small active={c === primary} onClick={() => set({ primary: c })} onContext={() => set({ secondary: c })} />
+  ));
+  return (
+    <div className="color-strip" data-testid="color-strip">
+      <Swatch c={secondary} title="Secondary (right-click paints with it)" onClick={swap} />
+      <Swatch c={primary} title="Primary" active />
+      <input type="color" aria-label="Pick a colour" value={'#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}
+        onChange={(e) => { const c = fromHex(e.target.value); if (c) set({ primary: ((c & 0xffffff00) | a) >>> 0 }); }} />
+      {recent.length > 0 && <div className="swatches" aria-label="Recent colours">{list(recent.slice(0, 8))}</div>}
+      <div className="swatches" aria-label="Palette">{list(palette.colors)}</div>
+    </div>
+  );
+}
+
 export function PalettePanel() {
   const palettes = useLibrary((s) => s.palettes);
   const activeId = useEditor((s) => s.activePaletteId);

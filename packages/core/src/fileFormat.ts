@@ -7,6 +7,8 @@ import { scaleNearest } from './canvasOps';
 import { formatGuide, parseGuide } from './iso';
 
 export const PXP_VERSION = 1;
+const TEMPLATE_RE = /^[a-z0-9-]{1,40}$/;
+const templateId = (v: unknown) => (typeof v === 'string' && TEMPLATE_RE.test(v) ? v : undefined);
 
 export interface PxpManifest {
   format: 'pxp';
@@ -16,6 +18,8 @@ export interface PxpManifest {
   height: number;
   layers: LayerInfo[];
   frames: FrameInfo[];
+  /** Template the drawing was made from; decides its 3D model and guide labels. */
+  guide?: string;
   /** Isometric grid in canvas coordinates (see iso.ts). */
   iso?: string;
   /** Optional extras (palette hexes, MC mapping, ...) carried through untouched. */
@@ -61,7 +65,7 @@ export function exportPng(d: Drawing, frameId: string, scale = 1): Uint8Array {
 export function writePxp(d: Drawing, extra?: Record<string, unknown>): Uint8Array {
   const manifest: PxpManifest = {
     format: 'pxp', version: PXP_VERSION, name: d.name, width: d.width, height: d.height,
-    layers: d.layers(), frames: d.frames(), iso: d.isoGuide ? formatGuide(d.isoGuide) : undefined, extra,
+    layers: d.layers(), frames: d.frames(), guide: templateId(d.meta.get('guide')), iso: d.isoGuide ? formatGuide(d.isoGuide) : undefined, extra,
   };
   const files: Record<string, Uint8Array> = { 'manifest.json': strToU8(JSON.stringify(manifest, null, 2)) };
   for (const l of manifest.layers) for (const f of manifest.frames)
@@ -85,6 +89,7 @@ export function readPxp(bytes: Uint8Array, doc = new Y.Doc()): { drawing: Drawin
     d.meta.set('originY', 0);
     d.meta.set('name', manifest.name);
     d.meta.set('createdAt', Date.now());
+    if (templateId(manifest.guide)) d.meta.set('guide', manifest.guide);
     if (parseGuide(manifest.iso)) d.meta.set('iso', manifest.iso);
     for (const { id, ...rest } of manifest.layers) d.writeObj('layers', id, rest);
     for (const { id, ...rest } of manifest.frames) d.writeObj('frames', id, rest);

@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useRef } from 'react';
 import * as Y from 'yjs';
 import { Drawing, IsoGuide, Raster, RGBA, blendOver, brushOffsets, flatten, isoCell } from '@pp/core';
 import { ToolEngine, PointerIn } from './engine';
-import { useEditor } from './state';
+import { useEditor, useHover } from './state';
 import { useSettings } from '../store/settings';
 
 export const ZOOM_STEPS = [1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128];
@@ -303,6 +303,12 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         for (const [ox, oy] of brushOffsets(s.brushSize, s.brushShape))
           ctx.strokeRect(X + (hx + ox) * z + 0.5, Y_ + (hy + oy) * z + 0.5, z - 1, z - 1);
       }
+      const onModel = useHover.getState();
+      if (onModel.from === 'model' && onModel.pts) {
+        ctx.strokeStyle = '#ffffffc0';
+        ctx.lineWidth = 1;
+        for (const [hx, hy] of onModel.pts) ctx.strokeRect(X + hx * z + 0.5, Y_ + hy * z + 0.5, z - 1, z - 1);
+      }
       if (s.selection || s.floating || sp) {
         antsOffset = (antsOffset + 0.25) % 8;
         viewDirty = true;
@@ -490,11 +496,12 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
     ro.observe(wrapEl);
     const unsubEd = useEditor.subscribe(schedule);
     const unsubSt = useSettings.subscribe(schedule);
+    const unsubHover = useHover.subscribe(schedule);
     schedule();
 
     return () => {
       offTx();
-      unsubEd(); unsubSt();
+      unsubEd(); unsubSt(); unsubHover();
       ro.disconnect();
       cancelAnimationFrame(raf);
       canvas.removeEventListener('pointerdown', onDown);

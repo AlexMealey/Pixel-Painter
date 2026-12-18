@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { RGBA, rgba, pushRecent, BrushShape, Floating } from '@pp/core';
+import { RGBA, rgba, pushRecent, BrushShape, Floating, Pt } from '@pp/core';
 import type { IconName } from '../components/Icon';
 
 export type Tool =
@@ -120,6 +120,9 @@ export const useEditor = create<EditorState>()(
     },
   ),
 );
+
+/** Pixels about to be painted, outlined in the map and the 3D view. `from` says which one the pointer is in. */
+export const useHover = create<{ from: 'map' | 'model'; pts: Pt[] | null }>(() => ({ from: 'map', pts: null }));
 
 interface Toast { id: number; text: string; kind: 'info' | 'error' }
 export const useToasts = create<{ toasts: Toast[]; push: (text: string, kind?: Toast['kind']) => void }>((set) => ({

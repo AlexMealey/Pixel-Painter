@@ -4,8 +4,8 @@ import {
 } from '@pp/core';
 import { CanvasView } from './CanvasView';
 import { ToolEngine } from './engine';
-import { useEditor, toast, Tool, TOOL_INFO } from './state';
-import { Action, comboFromEvent, findAction } from './keymap';
+import { useEditor, useHover, toast, Tool, TOOL_INFO } from './state';
+import { ACTIONS, Action, comboFromEvent, findAction } from './keymap';
 import { useSettings } from '../store/settings';
 import {
   openDrawing, OpenDrawing, loadHistory, saveHistory, saveThumbnail, getFileHandle, setFileHandle,
@@ -14,7 +14,7 @@ import {
 import { saveFile, openFile, PXP_TYPE, DRAWING_TYPES, IMAGE_TYPES, decodeImageFile, baseName, download } from '../io/files';
 import { navigate } from '../router';
 import { Toolbar, ToolOptions } from '../components/Toolbar';
-import { ColorPanel, PalettePanel } from '../components/ColorPanel';
+import { ColorPanel, ColorStrip, PalettePanel } from '../components/ColorPanel';
 import { LayersPanel, useHistoryState, useStructure } from '../components/LayersPanel';
 import { PreviewPanel } from '../components/PreviewPanel';
 import { MenuBar, Menu } from '../components/MenuBar';
@@ -25,7 +25,9 @@ import { SettingsDialog, ShortcutsDialog } from '../dialogs/MiscDialogs';
 import { ExportDialog } from '../dialogs/ExportDialog';
 import { PackDialog } from '../dialogs/PackDialog';
 import { Timeline, frameActions, usePlayback } from '../components/Timeline';
-import { MinecraftPanel, GuideLabels, useMcView } from '../components/Minecraft';
+import { MinecraftPanel, GuideLabels } from '../components/Minecraft';
+import { EditorView, FRESH_VIEW, ModelView, subjectOf, useMcView } from '../components/ModelView';
+import { mirrorTexel } from '@pp/mc';
 import { ReferencePanel } from '../components/ReferencePanel';
 import { HistoryDialog } from '../dialogs/HistoryDialog';
 import { ShareDialog } from '../dialogs/ShareDialog';
@@ -36,6 +38,8 @@ import { PresenceLayer, PresenceAvatars, CommentPins, CommentsPanel, HeatmapLaye
 import { useLibrary, resetLocalDrawing, isDrawingFile } from '../store/library';
 import { pullLibrary } from '../sync/metaSync';
 import { useSession } from '../store/session';
+
+type ViewApi = { fit: () => void; zoomBy: (d: 1 | -1) => void };
 
 type Dialog =
   | { kind: 'resize' } | { kind: 'export' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'history' }
@@ -123,7 +127,16 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
   const readOnly = role === 'viewer' || (synced && serverReadOnly && role !== 'editor' && role !== 'owner');
   const history = useMemo(() => new History(useSettings.getState().undoLimit), []);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const view = useRef<{ fit: () => void; zoomBy: (d: 1 | -1) => void } | null>(null);
+  // the 2D map and the 3D model, whichever are open; zoom keys go to the one the pointer was in last
+  const mapView = useRef<ViewApi | null>(null);
+  const modelView = useRef<ViewApi | null>(null);
+  const lastPane = useRef<'map' | 'model'>('map');
+  const setMapView = useCallback((api: ViewApi) => { mapView.current = api; }, []);
+  const setModelView = useCallback((api: ViewApi) => { modelView.current = api; }, []);
+  const currentView = useCallback(() => {
+    const v = useMcView.getState().view;
+    return (v === '3d' || (v === 'split' && lastPane.current === 'model') ? modelView : mapView).current;
+  }, []);
   const { canUndo, canRedo } = useHistoryState(history);
   useStructure(drawing);
 
@@ -155,7 +168,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     };
   }, [engine, synced]);
   const hoverTimer = useRef<{ t: number; pending: [number, number] | null | undefined }>({ t: 0, pending: undefined });
-  const onHover = useCallback((p: [number, number] | null) => {
+  const sendCursor = useCallback((p: [number, number] | null) => {
     if (!provider) return;
     const h = hoverTimer.current;
     h.pending = p;
@@ -168,8 +181,12 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     push();
     return useEditor.subscribe((s, prev) => { if (s.tool !== prev.tool || s.primary !== prev.primary) push(); });
   }, [provider]);
+  const onMapHover = useCallback((p: [number, number] | null) => {
+    useHover.setState({ from: 'map', pts: p && useMcView.getState().view === 'split' ? engine.footprint(...p) : null });
+    sendCursor(p);
+  }, [engine, sendCursor]);
   // handle for end-to-end tests and debugging from the console
-  useEffect(() => { (window as unknown as { __pp: unknown }).__pp = { drawing, engine, history, editor: useEditor }; }, [drawing, engine, history]);
+  useEffect(() => { (window as unknown as { __pp: unknown }).__pp = { drawing, engine, history, editor: useEditor, hover: useHover }; }, [drawing, engine, history]);
 
   // initial state: history, active layer/frame
   useEffect(() => {
@@ -180,7 +197,8 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       layerId: layers[layers.length - 1]?.id ?? '', frameId: drawing.frames()[0]?.id ?? '',
       selection: null, floating: null,
     });
-    requestAnimationFrame(() => view.current?.fit());
+    useMcView.setState(FRESH_VIEW);
+    requestAnimationFrame(() => mapView.current?.fit());
   }, [drawing, history, rec.id]);
 
   // keep the active layer and frame valid when they change (undo of an add, a collaborator deleting one, ...)
@@ -216,6 +234,51 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     const s = useEditor.getState();
     if (!isoOn && s.tool === 'isobox') { engine.cancel(); s.set({ tool: 'pencil' }); }
   }, [isoOn, engine]);
+
+  // ---------------------------------------------------------------- 3D model
+  const subject = subjectOf(drawing, liveProject?.settings?.pack?.paths?.[rec.id] ?? '');
+  const hasModel = !!subject;
+  const { view, full, mirror } = useMcView();
+  const showView = useCallback((v: EditorView) => {
+    if (v !== '2d' && !hasModel) return toast('This drawing has no 3D model. Choose one in the Minecraft panel.');
+    if (v === '3d') engine.commitFloating(); // a moved piece is only visible on the map
+    useMcView.setState({ view: v });
+  }, [hasModel, engine]);
+  const setFull = useCallback((on: boolean) => {
+    if (on && !hasModel) return toast('Full screen is for drawings with a 3D model. Choose one in the Minecraft panel.');
+    useMcView.setState({ full: on });
+    // where the browser can't (some phones and tablets), the larger layout still applies
+    if (on) void document.documentElement.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }, [hasModel]);
+  useEffect(() => {
+    const left = () => { if (!document.fullscreenElement) useMcView.setState({ full: false }); };
+    document.addEventListener('fullscreenchange', left);
+    return () => {
+      document.removeEventListener('fullscreenchange', left);
+      useMcView.setState(FRESH_VIEW);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    };
+  }, []);
+  useEffect(() => { if (!hasModel) { useMcView.setState(FRESH_VIEW); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); } }, [hasModel]);
+  // the panes change size with the layout
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => { if (view !== '3d') mapView.current?.fit(); if (view !== '2d') modelView.current?.fit(); });
+    return () => cancelAnimationFrame(raf);
+  }, [view, full]);
+  useEffect(() => {
+    const twins = new Map<number, [number, number] | null>();
+    engine.modelMirror = !mirror || !subject ? null : subject === 'block' ? (x, y) => [drawing.width - 1 - x, y] : (x, y) => {
+      const k = y * 4096 + x;
+      if (!twins.has(k)) twins.set(k, mirrorTexel(subject, x, y));
+      return twins.get(k)!;
+    };
+  }, [engine, drawing, mirror, subject]);
+  /** Choose the 3D model. Like the isometric grid it is a setting, not an undo step. */
+  const setModel = useCallback((template: string) => {
+    if (engine.readOnly) return toast('You can view this drawing but not edit it');
+    drawing.change({ tool: '3D model' }).setMeta('guide', template || undefined);
+  }, [drawing, engine]);
 
   // ---------------------------------------------------------------- file actions
   const save = useCallback(async (as: boolean) => {
@@ -271,7 +334,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       writeRaster(c, id, s.frameId, r.raster);
     });
     s.set({ layerId: id });
-    if (r.target === 'resize-canvas') requestAnimationFrame(() => view.current?.fit());
+    if (r.target === 'resize-canvas') requestAnimationFrame(() => mapView.current?.fit());
   }, [apply, drawing]);
 
   const frameOps = useMemo(() => frameActions(drawing, apply), [drawing, apply]);
@@ -315,15 +378,19 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       case 'select.flipH': return engine.transform('flipH');
       case 'select.flipV': return engine.transform('flipV');
       case 'select.rotate': return engine.transform('rotate');
-      case 'view.zoomIn': return view.current?.zoomBy(1);
-      case 'view.zoomOut': return view.current?.zoomBy(-1);
-      case 'view.fit': return view.current?.fit();
+      case 'view.zoomIn': return currentView()?.zoomBy(1);
+      case 'view.zoomOut': return currentView()?.zoomBy(-1);
+      case 'view.fit': return currentView()?.fit();
       case 'view.grid': return st.set({ grid: !st.grid });
       case 'view.iso': {
         const g = drawing.isoGuide;
         return setGuide(g ? { ...g, on: !g.on } : defaultGuide(drawing.width, drawing.height));
       }
       case 'view.tile': return s.set({ tilePreview: !s.tilePreview });
+      case 'view.map': return showView('2d');
+      case 'view.split': return showView('split');
+      case 'view.model': return showView('3d');
+      case 'view.full': return setFull(!useMcView.getState().full);
       case 'view.symH': return s.set({ symH: !s.symH });
       case 'view.symV': return s.set({ symV: !s.symV });
       case 'file.save': return void save(false);
@@ -347,7 +414,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       }
       case 'help.shortcuts': return setDialog({ kind: 'shortcuts' });
     }
-  }, [engine, save, openPxp, startImport, apply, drawing, frameOps, setGuide]);
+  }, [engine, save, openPxp, startImport, apply, drawing, frameOps, setGuide, currentView, showView, setFull]);
 
   // keyboard
   useEffect(() => {
@@ -363,6 +430,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
         const [dx, dy] = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, -n], ArrowDown: [0, n] }[e.key as 'ArrowLeft']!;
         return engine.nudge(dx, dy);
       }
+      if (e.key === 'Escape' && useMcView.getState().full && !engine.busy && !s.selection && !s.floating) { e.preventDefault(); return setFull(false); }
       const action = findAction(comboFromEvent(e), useSettings.getState().bindings);
       if (!action) return;
       if (action === 'select.none' && e.key === 'Escape' && engine.busy) { e.preventDefault(); return engine.cancel(); }
@@ -371,7 +439,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [run, engine, dialog]);
+  }, [run, engine, dialog, setFull]);
 
   // paste images / drop files anywhere in the editor
   useEffect(() => {
@@ -453,6 +521,12 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       { label: (grid ? '✓ ' : '') + 'Pixel grid', key: k('view.grid'), run: () => run('view.grid') },
       { label: (isoOn ? '✓ ' : '') + 'Isometric grid', key: k('view.iso'), run: () => run('view.iso'), disabled: readOnly },
       { label: (tilePreview ? '✓ ' : '') + 'Tiled preview', key: k('view.tile'), run: () => run('view.tile') },
+      ...(subject ? [
+        { label: (view === '2d' ? '✓ ' : '') + '2D map', key: k('view.map'), run: () => run('view.map') },
+        { label: (view === 'split' ? '✓ ' : '') + '2D map and 3D model', key: k('view.split'), run: () => run('view.split') },
+        { label: (view === '3d' ? '✓ ' : '') + '3D model', key: k('view.model'), run: () => run('view.model') },
+        { label: 'Full screen', key: k('view.full'), run: () => run('view.full') },
+      ] : []),
       { label: (onion ? '✓ ' : '') + 'Onion skin', key: k('view.onion'), run: () => run('view.onion') },
       { label: (labels ? '✓ ' : '') + 'UV guide labels', key: k('view.labels'), run: () => run('view.labels') },
       ...(synced ? [{ label: (heatmap ? '✓ ' : '') + 'Edit heatmap', run: () => useCollabView.setState({ heatmap: !heatmap }) }] : []),
@@ -466,8 +540,8 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
   const zoom = useEditor((s) => s.zoom);
 
   return (
-    <div className="editor">
-      <header className="editor-header">
+    <div className={'editor' + (full ? ' full' : '') + (view === 'split' ? ' split' : '')}>
+      {!full && <header className="editor-header">
         <button className="icon-btn" title="Projects" aria-label="Back to projects" onClick={() => navigate('/app')}><Icon name="back" /></button>
         <MenuBar menus={menus} />
         <button className="title-btn" onClick={rename} title="Rename">{drawing.name}</button>
@@ -482,39 +556,67 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
         <button className="icon-btn" title={`Redo (${k('edit.redo')})`} aria-label="Redo" disabled={!canRedo} onClick={() => run('edit.redo')}><Icon name="redo" /></button>
         <button title="Save to a file on this device (Ctrl+S)" onClick={() => run('file.save')}>Save</button>
         <button className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setDialog({ kind: 'settings' })}><Icon name="gear" /></button>
-      </header>
-      <ToolOptions onTransform={(t) => engine.transform(t)} onDeselect={() => engine.deselect()} isoTile={iso?.tile} />
+      </header>}
+      <ToolOptions onTransform={(t) => engine.transform(t)} onDeselect={() => engine.deselect()} isoTile={iso?.tile} modelOnly={view === '3d'} />
+      {full && <ColorStrip />}
       <div className="editor-body">
-        <Toolbar onBeforeToolChange={() => engine.commitFloating()} collab={synced} iso={isoOn} />
+        <Toolbar onBeforeToolChange={() => engine.commitFloating()} collab={synced} iso={isoOn} modelOnly={view === '3d'} />
         <main className="editor-main">
-          <CanvasView drawing={drawing} engine={engine} onReady={(api) => (view.current = api)} onHover={synced ? onHover : undefined}>
-            <GuideLabels drawing={drawing} />
-            {synced && <>
-              <HeatmapLayer drawingId={rec.id} drawing={drawing} />
-              <CommentPins drawing={drawing} />
-              <PresenceLayer />
-            </>}
-          </CanvasView>
-          <Timeline drawing={drawing} apply={apply} readOnly={readOnly} />
+          {subject && (
+            <div className="view-bar">
+              <div className="seg" role="group" aria-label="View">
+                {([['2d', '2D', 'view.map'], ['split', 'Split', 'view.split'], ['3d', '3D', 'view.model']] as const).map(([v, label, action]) => (
+                  <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} title={`${ACTIONS[action]} (${k(action) ?? 'no key'})`} onClick={() => run(action)}>{label}</button>
+                ))}
+              </div>
+              <span className="spacer" />
+              {full && <>
+                <button className="icon-btn" title="Undo" aria-label="Undo" disabled={!canUndo} onClick={() => run('edit.undo')}><Icon name="undo" /></button>
+                <button className="icon-btn" title="Redo" aria-label="Redo" disabled={!canRedo} onClick={() => run('edit.redo')}><Icon name="redo" /></button>
+              </>}
+              <button onClick={() => run('view.full')} title={`Full screen (${k('view.full') ?? 'no key'})`}><Icon name={full ? 'close' : 'expand'} size={15} /> {full ? 'Exit full screen' : 'Full screen'}</button>
+            </div>
+          )}
+          <div className="panes">
+            {(view !== '3d' || !subject) && (
+              <div className="pane" onPointerEnter={() => (lastPane.current = 'map')}>
+                <CanvasView drawing={drawing} engine={engine} onReady={setMapView} onHover={onMapHover}>
+                  <GuideLabels drawing={drawing} />
+                  {synced && <>
+                    <HeatmapLayer drawingId={rec.id} drawing={drawing} />
+                    <CommentPins drawing={drawing} />
+                    <PresenceLayer />
+                  </>}
+                </CanvasView>
+              </div>
+            )}
+            {view !== '2d' && subject && (
+              <div className="pane" onPointerEnter={() => (lastPane.current = 'model')}>
+                <ModelView drawing={drawing} engine={engine} subject={subject} onReady={setModelView} onHover={sendCursor} />
+              </div>
+            )}
+          </div>
+          {!full && <Timeline drawing={drawing} apply={apply} readOnly={readOnly} />}
           <div className="status-bar">
             <span>{TOOL_INFO[tool].label}</span>
-            <span>{zoom % 1 ? zoom.toFixed(1) : zoom}×</span>
-            <span className="muted">Middle-drag or Space+drag to pan · wheel to zoom · Alt+click picks colour · ? for shortcuts</span>
+            {view !== '3d' && <span>{zoom % 1 ? zoom.toFixed(1) : zoom}×</span>}
+            <span className="muted">{view === '3d' ? 'Drag beside the model to turn it, with Shift to move it' : 'Middle-drag or Space+drag to pan'} · wheel to zoom · Alt+click picks colour · ? for shortcuts</span>
           </div>
         </main>
-        <aside className="sidebar">
+        {!full && <aside className="sidebar">
           <ColorPanel />
           <PalettePanel />
           <PreviewPanel drawing={drawing} />
           <fieldset className="plain" disabled={readOnly}>
             <LayersPanel drawing={drawing} history={history} onCommit={onCommit} />
           </fieldset>
-          <MinecraftPanel drawing={drawing} drawingId={rec.id} project={liveProject} readOnly={readOnly} onOpenPack={() => setDialog({ kind: 'pack' })} />
+          <MinecraftPanel drawing={drawing} drawingId={rec.id} project={liveProject} readOnly={readOnly} onOpenPack={() => setDialog({ kind: 'pack' })}
+            onOpen3d={() => run('view.model')} onModel={setModel} />
           <ReferencePanel drawingId={rec.id} />
           {synced && <CommentsPanel drawing={drawing} drawingId={rec.id} canModerate={!readOnly} isOwner={role === 'owner'} />}
-        </aside>
+        </aside>}
       </div>
-      {dialog?.kind === 'resize' && <ResizeDialog drawing={drawing} onApply={(l, fn) => { apply(l, fn); requestAnimationFrame(() => view.current?.fit()); }} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'resize' && <ResizeDialog drawing={drawing} onApply={(l, fn) => { apply(l, fn); requestAnimationFrame(() => mapView.current?.fit()); }} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog drawing={drawing} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pack' && liveProject && <PackDialog project={liveProject} canEdit={!readOnly} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'settings' && <SettingsDialog onClose={() => setDialog(null)} current={{ drawing, readOnly, setGuide }} />}
