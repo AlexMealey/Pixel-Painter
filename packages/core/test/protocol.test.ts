@@ -26,6 +26,14 @@ describe('validateUpdate', () => {
   });
 });
 
+describe('validateUpdate on the isometric grid', () => {
+  const check = (v: unknown) => { const d = new Y.Doc(); d.getMap('meta').set('iso', v); return validateUpdate(Y.encodeStateAsUpdate(d), 512); };
+  it('accepts stored guides and nothing else', () => {
+    for (const v of ['iso:32:15:0', 'iso-off:8:-3:-2', undefined, null]) expect(check(v)).toBeNull();
+    for (const v of ['iso:30:0:0', 'iso:999:0:0', 'iso:32:0', 'junk', 7, { on: true }, 'iso:32:15:0 ' + 'x'.repeat(500)]) expect(check(v)).toMatch(/bad isometric grid/);
+  });
+});
+
 describe('validateUpdate with a receiving doc', () => {
   it('traces overwrites of existing keys to their map', () => {
     const server = Drawing.create({ width: 8, height: 8 });

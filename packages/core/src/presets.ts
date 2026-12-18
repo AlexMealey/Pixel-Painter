@@ -4,6 +4,8 @@ export interface SizePreset {
   width: number;
   height: number;
   group: string;
+  /** Isometric tile width to switch on with this size. */
+  iso?: number;
 }
 
 /** Canvas size presets shown in the New drawing dialog. Minecraft templates (UV guides) come in a later phase. */
@@ -12,6 +14,10 @@ export const SIZE_PRESETS: SizePreset[] = [
   { id: 'strip8x32', name: '8 × 32 strip', width: 8, height: 32, group: 'Strips' },
   { id: 'strip16x64', name: '16 × 64 strip', width: 16, height: 64, group: 'Strips' },
   { id: 'wide32x16', name: '32 × 16', width: 32, height: 16, group: 'Strips' },
+  { id: 'iso32', name: 'Block 32 × 32', width: 32, height: 32, group: 'Isometric', iso: 32 },
+  { id: 'iso64', name: 'Object 64 × 64', width: 64, height: 64, group: 'Isometric', iso: 32 },
+  { id: 'iso128', name: 'Room 128 × 128', width: 128, height: 128, group: 'Isometric', iso: 32 },
+  { id: 'iso256', name: 'Scene 256 × 256', width: 256, height: 256, group: 'Isometric', iso: 32 },
   { id: 'mc-block', name: 'Block face (16×)', width: 16, height: 16, group: 'Minecraft' },
   { id: 'mc-item', name: 'Item (16×)', width: 16, height: 16, group: 'Minecraft' },
   { id: 'mc-block-32', name: 'Block face HD 32×', width: 32, height: 32, group: 'Minecraft' },

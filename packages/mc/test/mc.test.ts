@@ -39,6 +39,8 @@ describe('templates', () => {
   it('creates a skin with a locked reference guide under the texture layer', () => {
     const d = createFromTemplate(templateById('skin-slim')!, new Y.Doc(), 'My skin');
     expect([d.width, d.height, d.name]).toEqual([64, 64, 'My skin']);
+    d.change({ tool: 'g' }).setIso({ on: true, tile: 16, x: 0, y: 0 });
+    expect([drawingTemplate(d)?.id, d.iso?.tile]).toEqual(['skin-slim', 16]);
     const [guide, tex] = d.layers();
     expect([guide.name, guide.isReference, guide.locked, tex.name]).toEqual(['UV guide', true, true, 'Texture']);
     expect(d.getPixel(guide.id, d.frames()[0].id, 8, 8)).not.toBe(0);

@@ -1,10 +1,11 @@
 import * as Y from 'yjs';
 import { Raster } from './raster';
 import { RGBA } from './color';
+import { IsoGuide, formatGuide, parseGuide } from './iso';
 
 /**
  * A drawing is one Y.Doc:
- *  - map "meta": width, height, originX, originY, name, createdAt
+ *  - map "meta": width, height, originX, originY, name, createdAt, guide (Minecraft template id), iso (isometric grid, see iso.ts)
  *  - map "layers": id -> Y.Map { name, visible, locked, opacity, isReference, order }
  *  - map "frames": id -> Y.Map { duration, order }
  *  - map "px:<layerId>:<frameId>": "x,y" -> RGBA (absolute coords; absent = transparent)
@@ -68,6 +69,8 @@ export interface CreateOpts {
   height: number;
   name?: string;
   layerName?: string;
+  /** Isometric grid, in canvas coordinates. */
+  iso?: IsoGuide;
 }
 
 export class Drawing {
@@ -91,6 +94,7 @@ export class Drawing {
       d.meta.set('originY', 0);
       d.meta.set('name', opts.name ?? 'Untitled');
       d.meta.set('createdAt', Date.now());
+      if (opts.iso) d.meta.set('iso', formatGuide(opts.iso));
       d.writeObj('layers', uid(), { name: opts.layerName ?? 'Layer 1', visible: true, locked: false, opacity: 1, isReference: false, order: 0 });
       d.writeObj('frames', uid(), { duration: 100, order: 0 });
     });
@@ -102,6 +106,16 @@ export class Drawing {
   get originX() { return (this.meta.get('originX') as number) ?? 0; }
   get originY() { return (this.meta.get('originY') as number) ?? 0; }
   get name() { return (this.meta.get('name') as string) ?? 'Untitled'; }
+  /** The isometric grid in canvas coordinates (stored absolute, like pixels), even when switched off. */
+  get isoGuide(): IsoGuide | null {
+    const g = parseGuide(this.meta.get('iso'));
+    return g && { ...g, x: g.x - this.originX, y: g.y - this.originY };
+  }
+  /** The isometric grid in canvas coordinates, or null when the drawing isn't in isometric mode. */
+  get iso(): IsoGuide | null {
+    const g = this.isoGuide;
+    return g?.on ? g : null;
+  }
   get initialized() { return this.width > 0; }
 
   layers(): LayerInfo[] {
@@ -238,6 +252,11 @@ export class Change {
     if (before === value) return;
     this.otherOps.push({ k: 'meta', field, before, after: value });
     this.run(() => this.drawing.meta.set(field, value));
+  }
+
+  /** Change the isometric grid (canvas coordinates). */
+  setIso(g: IsoGuide) {
+    this.setMeta('iso', formatGuide({ ...g, x: g.x + this.drawing.originX, y: g.y + this.drawing.originY }));
   }
 
   setField(coll: Collection, id: string, field: string, value: unknown) {

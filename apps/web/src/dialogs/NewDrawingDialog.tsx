@@ -4,9 +4,10 @@ import { MC_TEMPLATES } from '@pp/mc';
 import { Modal } from './Modal';
 import { useLibrary } from '../store/library';
 import { Icon } from '../components/Icon';
+import { IsoTileField } from '../components/IsoTileField';
 
 export type NewDrawingSpec =
-  | { kind: 'blank'; name: string; width: number; height: number }
+  | { kind: 'blank'; name: string; width: number; height: number; isoTile?: number }
   | { kind: 'mc'; name: string; templateId: string }
   | { kind: 'copy'; name: string; drawingId: string };
 
@@ -18,6 +19,8 @@ export function NewDrawingDialog({ onCreate, onClose }: { onCreate: (spec: NewDr
   const [name, setName] = useState('Untitled');
   const [w, setW] = useState(8);
   const [h, setH] = useState(8);
+  const [iso, setIso] = useState(false);
+  const [isoTile, setIsoTile] = useState(32);
   const [mc, setMc] = useState(MC_TEMPLATES[0].id);
   const all = useLibrary((s) => s.drawings);
   const templates = useMemo(() => all.filter((d) => d.template), [all]);
@@ -28,7 +31,7 @@ export function NewDrawingDialog({ onCreate, onClose }: { onCreate: (spec: NewDr
   const clamp = (n: number) => Math.max(1, Math.min(MAX_CANVAS, Math.round(n) || 1));
   const nm = name.trim() || 'Untitled';
   const chosen = templates.find((t) => t.id === mine);
-  const spec: NewDrawingSpec | null = tab === 'blank' ? { kind: 'blank', name: nm, width: w, height: h }
+  const spec: NewDrawingSpec | null = tab === 'blank' ? { kind: 'blank', name: nm, width: w, height: h, isoTile: iso ? isoTile : undefined }
     : tab === 'mc' ? { kind: 'mc', name: nm, templateId: mc }
     : chosen ? { kind: 'copy', name: nm, drawingId: chosen.id } : null;
   const create = () => spec && onCreate(spec);
@@ -56,11 +59,13 @@ export function NewDrawingDialog({ onCreate, onClose }: { onCreate: (spec: NewDr
             <div className="panel-sub">{g}</div>
             <div className="quick">
               {SIZE_PRESETS.filter((p) => p.group === g).map((p) => (
-                <button key={p.id} className={w === p.width && h === p.height ? 'active' : ''} onClick={() => { setW(p.width); setH(p.height); }}>{p.name}</button>
+                <button key={p.id} className={w === p.width && h === p.height ? 'active' : ''} onClick={() => { setW(p.width); setH(p.height); if (p.iso) { setIso(true); setIsoTile(p.iso); } }}>{p.name}</button>
               ))}
             </div>
           </div>
         ))}
+        <label className="check"><input type="checkbox" checked={iso} onChange={(e) => setIso(e.target.checked)} /> Isometric grid</label>
+        {iso && <IsoTileField value={isoTile} onChange={setIsoTile} />}
       </>}
 
       {tab === 'mc' && <>

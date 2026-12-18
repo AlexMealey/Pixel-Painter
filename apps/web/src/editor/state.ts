@@ -5,7 +5,7 @@ import type { IconName } from '../components/Icon';
 
 export type Tool =
   | 'pencil' | 'eraser' | 'bucket' | 'line' | 'rect' | 'ellipse' | 'select' | 'lasso' | 'wand'
-  | 'move' | 'picker' | 'shade' | 'dither' | 'gradient' | 'replace' | 'comment';
+  | 'move' | 'picker' | 'shade' | 'dither' | 'gradient' | 'replace' | 'isobox' | 'comment';
 
 export const TOOL_INFO: Record<Tool, { label: string; icon: IconName; action: string }> = {
   pencil: { label: 'Pencil', icon: 'pencil', action: 'tool.pencil' },
@@ -23,6 +23,7 @@ export const TOOL_INFO: Record<Tool, { label: string; icon: IconName; action: st
   dither: { label: 'Dither', icon: 'dither', action: 'tool.dither' },
   gradient: { label: 'Gradient', icon: 'gradient', action: 'tool.gradient' },
   replace: { label: 'Replace colour', icon: 'replace', action: 'tool.replace' },
+  isobox: { label: 'Isometric box', icon: 'isobox', action: 'tool.isobox' },
   comment: { label: 'Comment', icon: 'comment', action: 'tool.comment' },
 };
 
@@ -35,6 +36,8 @@ export interface EditorState {
   brushShape: BrushShape;
   pixelPerfect: boolean;
   filled: boolean;
+  /** Height of isometric boxes in pixels; null = half the tile width. */
+  isoHeight: number | null;
   tolerance: number;
   contiguous: boolean;
   shadeAmount: number;
@@ -78,6 +81,7 @@ export const useEditor = create<EditorState>()(
       brushShape: 'square',
       pixelPerfect: false,
       filled: false,
+      isoHeight: null,
       tolerance: 0,
       contiguous: true,
       shadeAmount: 0.08,

@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useRef } from 'react';
 import * as Y from 'yjs';
-import { Drawing, Raster, RGBA, blendOver, brushOffsets, flatten } from '@pp/core';
+import { Drawing, IsoGuide, Raster, RGBA, blendOver, brushOffsets, flatten, isoCell } from '@pp/core';
 import { ToolEngine, PointerIn } from './engine';
 import { useEditor } from './state';
 import { useSettings } from '../store/settings';
@@ -166,6 +166,29 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       return p;
     };
 
+    // ---------------------------------------------------------------- isometric grid
+    let isoKey = '';
+    let isoPath = new Path2D();
+    /** Edges between pixels of different tiles, so the grid steps along the pixels. */
+    const isoGridPath = (g: IsoGuide) => {
+      const w = drawing.width, h = drawing.height;
+      const key = [w, h, g.tile, g.x, g.y].join();
+      if (key === isoKey) return isoPath;
+      const p = new Path2D();
+      let above: string[] = [];
+      for (let y = 0; y < h; y++) {
+        const row: string[] = [];
+        for (let x = 0; x < w; x++) {
+          row.push(isoCell(x, y, g).join());
+          if (x && row[x] !== row[x - 1]) { p.moveTo(x, y); p.lineTo(x, y + 1); }
+          if (y && row[x] !== above[x]) { p.moveTo(x, y); p.lineTo(x + 1, y); }
+        }
+        above = row;
+      }
+      isoKey = key; isoPath = p;
+      return p;
+    };
+
     // ---------------------------------------------------------------- draw
     let hover: [number, number] | null = null;
     let raf = 0;
@@ -220,7 +243,17 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         for (let y = 1; y < h; y++) { ctx.moveTo(X, Y_ + y * z + 0.5); ctx.lineTo(X + w * z, Y_ + y * z + 0.5); }
         ctx.strokeStyle = st.gridColor; ctx.lineWidth = 1; ctx.stroke();
       }
-      if (st.majorGrid > 0 && z >= 3) {
+      const iso = drawing.iso;
+      if (iso) {
+        // too dense to be useful when tiles are only a few screen pixels wide
+        if (z >= 2 && iso.tile * z >= 24) {
+          ctx.save();
+          ctx.translate(X + 0.5, Y_ + 0.5); ctx.scale(z, z);
+          ctx.lineWidth = 1 / z; ctx.strokeStyle = '#4dd2ff80';
+          ctx.stroke(isoGridPath(iso));
+          ctx.restore();
+        }
+      } else if (st.majorGrid > 0 && z >= 3) {
         ctx.beginPath();
         for (let x = st.majorGrid; x < w; x += st.majorGrid) { ctx.moveTo(X + x * z + 0.5, Y_); ctx.lineTo(X + x * z + 0.5, Y_ + h * z); }
         for (let y = st.majorGrid; y < h; y += st.majorGrid) { ctx.moveTo(X, Y_ + y * z + 0.5); ctx.lineTo(X + w * z, Y_ + y * z + 0.5); }
