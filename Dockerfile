@@ -8,11 +8,13 @@ WORKDIR /src
 RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
+COPY packages/mc/package.json packages/mc/
 COPY apps/web/package.json apps/web/
 COPY apps/server/package.json apps/server/
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.base.json ./
 COPY packages/core packages/core
+COPY packages/mc packages/mc
 COPY apps/web apps/web
 COPY apps/server apps/server
 RUN npm run build -w @pp/web && npm run build -w @pp/server

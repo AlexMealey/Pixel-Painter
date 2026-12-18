@@ -12,7 +12,7 @@ import { PwaStatus, Toasts } from './components/Install';
 import { useSettings } from './store/settings';
 import { useSession } from './store/session';
 import { onLaunchFiles, baseName } from './io/files';
-import { useLibrary, createProject, importPxpAsDrawing, setFileHandle, pendingDocDrawings } from './store/library';
+import { useLibrary, createProject, importPxpAsDrawing, isDrawingFile, setFileHandle, pendingDocDrawings } from './store/library';
 import { startMetaSync } from './sync/metaSync';
 import { flushAllOutboxes } from './sync/docSync';
 
@@ -44,10 +44,10 @@ export function App() {
     return startMetaSync(() => void flushAllOutboxes(pendingDocDrawings));
   }, [status, userId]);
 
-  // the installed PWA can be opened with .pxp files from the OS
+  // the installed PWA can be opened with .pxp and Aseprite files from the OS
   useEffect(() => {
     onLaunchFiles(async (files) => {
-      const f = files.find((x) => x.name.endsWith('.pxp'));
+      const f = files.find((x) => isDrawingFile(x.name));
       if (!f) return;
       const session = useSession.getState();
       if (session.status === 'anon' || session.status === 'loading') session.continueAsGuest();
@@ -56,7 +56,7 @@ export function App() {
       const last = localStorage.getItem('pp-last-project');
       const project = lib.projects.find((p) => p.id === last && p.role !== 'viewer') ?? lib.projects.find((p) => p.role !== 'viewer') ?? (await createProject('My first project'));
       const rec = await importPxpAsDrawing(project.id, null, new Uint8Array(await f.file.arrayBuffer()), baseName(f.name));
-      if (f.handle) await setFileHandle(rec.id, f.handle);
+      if (f.handle && f.name.endsWith('.pxp')) await setFileHandle(rec.id, f.handle);
       navigate(`/app/d/${rec.id}`);
     });
   }, []);

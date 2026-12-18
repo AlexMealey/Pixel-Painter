@@ -10,3 +10,7 @@ export * from './fileFormat';
 export * from './selection';
 export * from './presets';
 export * from './protocol';
+export * from './animation';
+export * from './gif';
+export * from './sheets';
+export * from './aseprite';

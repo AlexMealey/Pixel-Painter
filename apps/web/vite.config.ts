@@ -29,7 +29,7 @@ export default defineConfig({
           { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
         file_handlers: [
-          { action: '/app', accept: { 'application/x-pixel-painter': ['.pxp'] } },
+          { action: '/app', accept: { 'application/x-pixel-painter': ['.pxp'], 'application/x-aseprite': ['.aseprite', '.ase'] } },
         ],
       } as never,
     }),

@@ -2,14 +2,15 @@ import { api, ApiError } from '../net/api';
 import {
   db, setMetaSink, setThumbUploader, useLibrary, MetaOp, ProjectRec, FolderRec, DrawingRec, Role, docName,
   pendingDocDrawings, currentNamespace,
+  ProjectSettings,
 } from '../store/library';
 import { useSession } from '../store/session';
 import { toast } from '../editor/state';
 
 interface ServerLibrary {
-  projects: { id: string; name: string; ownerId: string; ownerName: string; role: Role; updatedAt: number }[];
+  projects: { id: string; name: string; ownerId: string; ownerName: string; role: Role; updatedAt: number; settings: ProjectSettings | null }[];
   folders: { id: string; projectId: string; parentId: string | null; name: string; updatedAt: number }[];
-  drawings: { id: string; projectId: string; folderId: string | null; name: string; width: number; height: number; updatedAt: number; hasThumb: number }[];
+  drawings: { id: string; projectId: string; folderId: string | null; name: string; width: number; height: number; updatedAt: number; hasThumb: number; template: number }[];
 }
 
 let flushing: Promise<void> | null = null;
@@ -94,6 +95,7 @@ async function merge(lib: ServerLibrary) {
     await d.put('projects', {
       ...(cur ?? { createdAt: sp.updatedAt }), id: sp.id, name: pending(sp.id) && cur ? cur.name : sp.name,
       updatedAt: Math.max(cur?.updatedAt ?? 0, sp.updatedAt), localOnly: false, role: sp.role, ownerName: sp.ownerName,
+      settings: pendingPaths.includes(`/api/projects/${sp.id}/settings`) && cur ? cur.settings : sp.settings ?? undefined,
     } satisfies ProjectRec);
   }
 
@@ -111,7 +113,7 @@ async function merge(lib: ServerLibrary) {
     if (cur && pending(s.id)) continue;
     const rec: DrawingRec = {
       ...(cur ?? {}), id: s.id, projectId: s.projectId, folderId: s.folderId, name: s.name, width: s.width, height: s.height,
-      updatedAt: Math.max(cur?.updatedAt ?? 0, s.updatedAt),
+      updatedAt: Math.max(cur?.updatedAt ?? 0, s.updatedAt), template: !!s.template,
     };
     if (s.hasThumb && (cur?.thumbAt ?? 0) < s.updatedAt) {
       try {

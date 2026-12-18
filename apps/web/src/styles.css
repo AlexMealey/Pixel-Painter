@@ -354,3 +354,61 @@ a.button.primary { background: var(--accent); color: var(--accent-fg); border-co
 .members li { display: flex; flex-wrap: nowrap; gap: 8px; }
 .members li select { width: auto; flex: 0 1 190px; min-width: 0; }
 .members li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- animation, formats, Minecraft (phase 4) */
+.pixelated { image-rendering: pixelated; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.thumb-empty { display: inline-block; width: 32px; height: 32px; border-radius: 4px; background: repeating-conic-gradient(var(--bg-3) 0 25%, var(--bg-4) 0 50%) 0 0 / 8px 8px; }
+.timeline { border-top: 1px solid var(--border); background: var(--bg-2); padding: 4px 8px; display: flex; flex-direction: column; gap: 4px; }
+.timeline-controls { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.timeline-controls .row { gap: 4px; align-items: center; }
+.timeline .icon-btn { min-height: 28px; height: 28px; width: 28px; padding: 0; }
+.timeline .icon-btn.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.timeline .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+.frame-ms { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--fg-muted); margin-left: 6px; }
+.frame-ms input { width: 70px; padding: 2px 6px; min-height: 26px; }
+.frames { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; }
+.frame { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; min-height: 0; border-radius: 6px; font-size: 10px; }
+.frame canvas { image-rendering: pixelated; background: repeating-conic-gradient(var(--bg-3) 0 25%, var(--bg-4) 0 50%) 0 0 / 8px 8px; }
+.frame.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-3)); }
+.export { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(220px, 1fr); gap: 20px; }
+.export .seg { margin: 0; flex-wrap: wrap; }
+.export-preview { display: grid; place-items: center; min-height: 220px; max-height: 50vh; overflow: auto; border-radius: 8px; background: repeating-conic-gradient(var(--bg-3) 0 25%, var(--bg-4) 0 50%) 0 0 / 16px 16px; padding: 10px; }
+.export-preview img { image-rendering: pixelated; max-width: 100%; min-width: 64px; }
+.tabs-row { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.tabs-row button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; display: inline-flex; gap: 6px; align-items: center; }
+.tabs-row button.active { border-bottom-color: var(--accent); color: var(--fg); background: none; font-weight: 600; }
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; max-height: 50vh; overflow: auto; }
+.template { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; text-align: center; }
+.template img, .template .thumb-empty { width: 64px; height: 64px; object-fit: contain; }
+.template.active { border-color: var(--accent); }
+.uv-face { position: absolute; box-sizing: border-box; border: 1px dashed #ffffff70; }
+.uv-face.outer { border-color: #ffd54a70; }
+.uv-face span { position: absolute; left: 2px; top: 1px; font-size: 10px; line-height: 1.2; padding: 0 3px; border-radius: 3px; background: #000000a0; color: #fff; white-space: nowrap; max-width: calc(100% - 4px); overflow: hidden; text-overflow: ellipsis; }
+.scene3d { position: relative; perspective: 700px; display: grid; place-items: center; cursor: grab; touch-action: none; user-select: none; background: radial-gradient(circle at 50% 40%, var(--bg-4), var(--bg-2) 70%); border-radius: 8px; margin: 6px 0; overflow: hidden; }
+.scene3d:active { cursor: grabbing; }
+.stage3d { position: relative; width: 0; height: 0; transform-style: preserve-3d; }
+.face3d { position: absolute; left: 0; top: 0; transform-origin: center; backface-visibility: hidden; image-rendering: pixelated; background-repeat: no-repeat; }
+.mc-panel .field, .ref-panel .field { margin-bottom: 6px; }
+.mc-panel .row .field { flex: 1; min-width: 0; }
+.mc-panel .row select { width: 100%; }
+.ref-box { border-radius: 6px; background: repeating-conic-gradient(var(--bg-3) 0 25%, var(--bg-4) 0 50%) 0 0 / 12px 12px; display: grid; place-items: center; }
+.ref-box img { max-width: 100%; max-height: 260px; cursor: crosshair; display: block; }
+.ref-box.scroll { max-height: 300px; overflow: auto; place-items: start; }
+.ref-box.scroll img { max-height: none; }
+.pack-settings { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.pack-settings .grow { flex: 1 1 220px; }
+.pack-list { display: flex; flex-direction: column; gap: 4px; max-height: 42vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.pack-row { display: flex; align-items: center; gap: 8px; }
+.pack-row img, .pack-row .thumb-empty { width: 32px; height: 32px; object-fit: contain; border-radius: 4px; }
+.pack-row input { flex: 0 1 280px; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.pack-row input[aria-invalid="true"], .mc-panel input[aria-invalid="true"] { border-color: var(--danger); }
+.pack-result { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--accent); }
+.pack-result.warn { border-color: #d9a400; }
+.pack-result ul { margin: 6px 0 0; padding-left: 18px; }
+.import-list { display: flex; flex-direction: column; gap: 2px; max-height: 45vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.import-list .check { gap: 8px; }
+.seg.wrap { flex-wrap: wrap; }
+button.active:hover:not(:disabled), .seg button.active:hover:not(:disabled) { background: var(--accent); color: var(--accent-fg); filter: brightness(1.08); }
+.export-preview img { width: 100%; max-width: 384px; height: auto; max-height: 46vh; object-fit: contain; }
+.face3d.base { background-color: #8a8f9e40; box-shadow: inset 0 0 0 1px #00000030; }

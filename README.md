@@ -10,12 +10,14 @@ self-hosted Docker server. Built for sprites and Minecraft texture packs.
 | 1 | Offline editor + PWA (guest mode) | **done** |
 | 2 | Server, invite-only auth (Argon2id + pepper, passkeys, TOTP), sync, edit log, Docker | **done** |
 | 3 | Real-time collaboration, roles, comments, heatmap, timelapse, share links, admin panel | **done** |
-| 4 | Minecraft presets/templates + pack export, animation, GIF/spritesheet/SVG/Aseprite | planned |
+| 4 | Animation, GIF/spritesheet/SVG/Aseprite, Minecraft templates, 3D preview, resource packs, templates, reference images | **done** |
 
 ## Layout
 
 ```
-packages/core   document model (Yjs), tools/geometry, colour, import/quantise, palettes, .pxp format
+packages/core   document model (Yjs), tools/geometry, colour, import/quantise, palettes, animation,
+                .pxp, GIF, spritesheet, SVG and Aseprite formats
+packages/mc     Minecraft: box-UV models (skins, mobs), templates, pack formats, resource pack build/import
 apps/web        React + Vite PWA (editor, project browser, sign-in, account, admin)
 apps/server     Fastify + SQLite: auth, projects API, Yjs sync over WebSocket, edit log, snapshots
 e2e/            Playwright tests: guest app on a static host, and the full app on the real server
@@ -138,6 +140,37 @@ server {
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 ```
 
+## What works in Phase 4
+
+- **Animation**: a timeline under the canvas with frame thumbnails; add, duplicate, reorder and delete
+  frames; a duration per frame (or for all); playback (P); previous/next frame (, and .); onion skin (O)
+  showing the previous frame in red and the next in blue. Frame changes are undoable and sync live.
+- **Export** (Ctrl+E): PNG of the current frame at 1–32×, animated GIF (looping, transparency), spritesheet
+  (row, column or grid, spacing, scale, optional Aseprite-style JSON in a zip), pixel-perfect SVG, and
+  Aseprite files with layers, frames and timing.
+- **Aseprite files open as drawings** (File → Open, the project list, drag and drop, and the installed app's
+  file handler): RGBA, grayscale and indexed files, linked cels, cel opacity, groups flattened into their layers.
+- **Minecraft templates** (New drawing → Minecraft): blocks and HD blocks (32–128), items, particles,
+  player skins (classic and slim, with the outer layer), cape, creeper and paintings. Skins and mobs get a
+  colour-coded UV guide layer (a locked reference layer that is never exported) and face labels on the
+  canvas (Shift+L).
+- **3D preview** in the Minecraft panel: skins and mobs as their real model (outer layer on or off), and block
+  textures as a cube whose top and bottom can come from other drawings. It turns with the mouse or a finger
+  and updates while you draw. It uses CSS 3D, so it needs no WebGL and works offline.
+- **Resource packs** (Resource pack button in the project, or from the editor): choose the Minecraft version
+  (pack format, or type your own number), description and icon, and give drawings texture paths such as
+  `block/stone`. Drawings with several frames become animated textures (`.png.mcmeta` timing in game
+  ticks). Building checks paths and sizes, then saves a `.zip` for the `resourcepacks` folder. On another
+  device, drawings that were never opened there are fetched from the server. Pack settings are shared with
+  the project's members.
+- **Import from a pack or the game's `.jar`**: lists every texture inside (vanilla or modded namespaces),
+  and the ones you pick become drawings already linked to their paths, animated ones with their frames.
+  No Minecraft assets ship with the app.
+- **Your templates**: “Use as template” on any drawing offers it under New drawing → My templates, for
+  everyone in the project.
+- **Reference image** panel: a picture next to the canvas (fit or 1–8×, sharp or smooth) to pick colours
+  from. Click for the primary colour, Shift-click for the secondary. It stays on the device.
+
 ## What works in Phase 3
 
 - **Sharing**: a project's owner adds other accounts by username as **editors** or **viewers**, changes their
@@ -210,3 +243,10 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
   canvas is a window onto them, so growing the canvas never re-keys pixels. That keeps concurrent edits and
   undo valid across resizes and is what Phase 2/3 sync builds on.
 - Undo stores before/after values per pixel and only reverts pixels that still hold this user's value.
+- The 3D preview is CSS 3D transforms over box-UV models (`packages/mc/src/models.ts`) rather than three.js
+  or skinview3d. The same model data drives the UV guide layer, the face labels and the preview, so they
+  can't disagree, and the app stays small and works without WebGL.
+- Pack formats come from a table in `packages/mc/src/versions.ts`. Values for the newest releases
+  (26.x) are unconfirmed, which is why the pack dialog also accepts a format number typed by hand.
+- GIF (LZW, median-cut quantising) and Aseprite reading/writing are implemented in `packages/core` from the
+  format specs, with no extra dependencies. The browser tests decode our GIFs with Chromium's own decoder.

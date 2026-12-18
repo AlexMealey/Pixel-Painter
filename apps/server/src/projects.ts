@@ -28,6 +28,7 @@ export function drawingAccess(db: DB, drawingId: string, userId: string): { draw
 }
 
 const NAME_MAX = 120;
+const SETTINGS_MAX = 128 * 1024;
 const okName = (n: unknown): n is string => typeof n === 'string' && n.trim().length > 0 && n.length <= NAME_MAX;
 
 export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, rooms: Rooms) {
@@ -43,12 +44,13 @@ export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, room
   /** Everything the signed-in user can see, for the client to mirror. */
   app.get('/api/library', async (req, reply) => {
     const me = requireUser(req, reply); if (!me) return;
-    const projects = db.prepare(`SELECT p.id, p.name, p.owner_id AS ownerId, u.username AS ownerName, m.role, p.updated_at AS updatedAt
-      FROM projects p JOIN members m ON m.project_id = p.id AND m.user_id = ? JOIN users u ON u.id = p.owner_id`).all(me.id);
+    const projects = (db.prepare(`SELECT p.id, p.name, p.owner_id AS ownerId, u.username AS ownerName, m.role, p.updated_at AS updatedAt, p.settings
+      FROM projects p JOIN members m ON m.project_id = p.id AND m.user_id = ? JOIN users u ON u.id = p.owner_id`).all(me.id) as { settings: string | null }[])
+      .map((p) => ({ ...p, settings: p.settings ? JSON.parse(p.settings) : null }));
     const folders = db.prepare(`SELECT f.id, f.project_id AS projectId, f.parent_id AS parentId, f.name, f.updated_at AS updatedAt
       FROM folders f JOIN members m ON m.project_id = f.project_id AND m.user_id = ?`).all(me.id);
     const drawings = db.prepare(`SELECT d.id, d.project_id AS projectId, d.folder_id AS folderId, d.name, d.width, d.height, d.updated_at AS updatedAt,
-      d.thumb IS NOT NULL AS hasThumb FROM drawings d JOIN members m ON m.project_id = d.project_id AND m.user_id = ?`).all(me.id);
+      d.thumb IS NOT NULL AS hasThumb, d.template FROM drawings d JOIN members m ON m.project_id = d.project_id AND m.user_id = ?`).all(me.id);
     return { projects, folders, drawings };
   });
 
@@ -70,6 +72,17 @@ export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, room
     }
     if (!need(req, reply, id, 'owner')) return;
     db.prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?').run(req.body.name, now, id);
+    return { ok: true };
+  });
+
+  /** Shared project settings (resource pack options and texture paths). Editors may change them. */
+  app.put<{ Params: { id: string }; Body: { settings: unknown } }>('/api/projects/:id/settings', async (req, reply) => {
+    const s = req.body?.settings;
+    if (typeof s !== 'object' || s === null || Array.isArray(s)) return bad(reply, 400, 'Settings must be an object.');
+    const json = JSON.stringify(s);
+    if (json.length > SETTINGS_MAX) return bad(reply, 413, 'Project settings are too large.');
+    if (!need(req, reply, req.params.id, 'editor')) return;
+    db.prepare('UPDATE projects SET settings = ?, updated_at = ? WHERE id = ?').run(json, Date.now(), req.params.id);
     return { ok: true };
   });
 
@@ -119,10 +132,11 @@ export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, room
 
   // ---------------------------------------------------------------- drawings
 
-  app.put<{ Params: { id: string }; Body: { projectId: string; folderId: string | null; name: string; width: number; height: number } }>(
+  app.put<{ Params: { id: string }; Body: { projectId: string; folderId: string | null; name: string; width: number; height: number; template?: boolean } }>(
     '/api/drawings/:id', async (req, reply) => {
       const { id } = req.params;
-      const { projectId, folderId, name, width, height } = req.body ?? ({} as never);
+      const { projectId, folderId, name, width, height, template } = req.body ?? ({} as never);
+      if (template !== undefined && typeof template !== 'boolean') return bad(reply, 400, 'Bad drawing.');
       const dimsOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= cfg.maxCanvas;
       if (!ID_RE.test(id) || typeof projectId !== 'string' || !okName(name) || !dimsOk(width) || !dimsOk(height) ||
         (folderId !== null && (typeof folderId !== 'string' || !ID_RE.test(folderId))))
@@ -136,10 +150,12 @@ export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, room
         if (rooms.quotas.over(owner)) return bad(reply, 507, QUOTA_ERROR);
       }
       const now = Date.now();
-      db.prepare(`INSERT INTO drawings (id, project_id, folder_id, name, width, height, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET folder_id = excluded.folder_id, name = excluded.name, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at`)
-        .run(id, projectId, folderId, name, width, height, req.user!.id, now, now);
+      const tpl = template === undefined ? null : template ? 1 : 0; // left out: keep the current flag
+      db.prepare(`INSERT INTO drawings (id, project_id, folder_id, name, width, height, created_by, created_at, updated_at, template)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0))
+        ON CONFLICT(id) DO UPDATE SET folder_id = excluded.folder_id, name = excluded.name, width = excluded.width, height = excluded.height,
+          updated_at = excluded.updated_at, template = COALESCE(?, template)`)
+        .run(id, projectId, folderId, name, width, height, req.user!.id, now, now, tpl, tpl);
       db.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(now, projectId);
       return { ok: true, created: !existing };
     });
@@ -176,6 +192,14 @@ export function registerProjects(app: FastifyInstance, db: DB, cfg: Config, room
     const row = db.prepare('SELECT thumb FROM drawings WHERE id = ?').get(req.params.id) as { thumb: Buffer | null };
     if (!row.thumb) return bad(reply, 404, 'No thumbnail yet.');
     return reply.header('Content-Type', 'image/png').header('Cache-Control', 'private, no-cache').send(row.thumb);
+  });
+
+  /** The whole document (a Yjs update), for exporting drawings this device hasn't downloaded. */
+  app.get<{ Params: { id: string } }>('/api/drawings/:id/state', async (req, reply) => {
+    if (!access(req, reply, 'viewer')) return;
+    const state = rooms.currentState(req.params.id);
+    if (!state) return bad(reply, 404, 'Drawing not found.');
+    return reply.header('Content-Type', 'application/octet-stream').header('Cache-Control', 'private, no-store').send(Buffer.from(state));
   });
 
   // ---------------------------------------------------------------- edit log & snapshots

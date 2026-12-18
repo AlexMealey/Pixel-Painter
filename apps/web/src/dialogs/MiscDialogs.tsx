@@ -1,55 +1,7 @@
 import { useState } from 'react';
-import { SIZE_PRESETS, MAX_CANVAS } from '@pp/core';
 import { Modal } from './Modal';
 import { useSettings, PressureMode, BarrelAction } from '../store/settings';
 import { ACTIONS, Action, GESTURES, comboFromEvent } from '../editor/keymap';
-
-export function NewDrawingDialog({ onCreate, onClose }: { onCreate: (name: string, w: number, h: number) => void; onClose: () => void }) {
-  const [name, setName] = useState('Untitled');
-  const [w, setW] = useState(8);
-  const [h, setH] = useState(8);
-  const groups = [...new Set(SIZE_PRESETS.map((p) => p.group))];
-  const clamp = (n: number) => Math.max(1, Math.min(MAX_CANVAS, Math.round(n) || 1));
-  return (
-    <Modal title="New drawing" onClose={onClose}
-      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onCreate(name.trim() || 'Untitled', w, h)}>Create</button></>}>
-      <label className="field">Name<input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onCreate(name.trim() || 'Untitled', w, h)} /></label>
-      <div className="row">
-        <label className="field">Width<input type="number" min={1} max={MAX_CANVAS} value={w} onChange={(e) => setW(clamp(+e.target.value))} /></label>
-        <label className="field">Height<input type="number" min={1} max={MAX_CANVAS} value={h} onChange={(e) => setH(clamp(+e.target.value))} /></label>
-      </div>
-      <p className="muted small">Start small (8 × 8) and grow later: the canvas can be extended in any direction at any time.</p>
-      {groups.map((g) => (
-        <div key={g} className="preset-group">
-          <div className="panel-sub">{g}</div>
-          <div className="quick">
-            {SIZE_PRESETS.filter((p) => p.group === g).map((p) => (
-              <button key={p.id} className={w === p.width && h === p.height ? 'active' : ''}
-                onClick={() => { setW(p.width); setH(p.height); if (g !== 'Square' && g !== 'Strips' && name === 'Untitled') setName(p.name); }}>
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </Modal>
-  );
-}
-
-export function ExportDialog({ onExport, onClose, width, height }: { onExport: (scale: number) => void; onClose: () => void; width: number; height: number }) {
-  const [scale, setScale] = useState(1);
-  return (
-    <Modal title="Export PNG" onClose={onClose}
-      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onExport(scale)}>Export</button></>}>
-      <p>Visible layers are flattened; reference layers are left out.</p>
-      <div className="quick">
-        {[1, 2, 4, 8, 16, 32].map((s) => (
-          <button key={s} className={scale === s ? 'active' : ''} onClick={() => setScale(s)}>{s}× <small>({width * s}×{height * s})</small></button>
-        ))}
-      </div>
-    </Modal>
-  );
-}
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const s = useSettings();

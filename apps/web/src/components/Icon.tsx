@@ -49,6 +49,18 @@ const P = {
   pause: <><path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor" /></>,
   check: <><path d="M5 12l5 5 9-10" /></>,
   film: <><rect x="3" y="5" width="18" height="14" rx="1" /><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" /></>,
+  trash: <><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" /><path d="M10 11v5M14 11v5" /></>,
+  left: <path d="M15 5l-7 7 7 7" />,
+  right: <path d="M9 5l7 7-7 7" />,
+  prevFrame: <><path d="M6 5v14" /><path d="M18 5l-9 7 9 7z" /></>,
+  nextFrame: <><path d="M18 5v14" /><path d="M6 5l9 7-9 7z" /></>,
+  onion: <><circle cx="9" cy="12" r="6" strokeOpacity=".45" /><circle cx="15" cy="12" r="6" /></>,
+  cube: <><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5l8 4.5 8-4.5M12 12v9" /></>,
+  image: <><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><circle cx="9" cy="10" r="1.8" /><path d="M20.5 16l-5-5-9 8.5" /></>,
+  box: <><path d="M3.5 8l8.5-4.5L20.5 8v8L12 20.5 3.5 16z" /><path d="M3.5 8L12 12.5 20.5 8M12 12.5v8" /></>,
+  template: <><rect x="4" y="4" width="16" height="16" rx="1.5" strokeDasharray="3 2.2" /><path d="M8 9h8M8 13h5" /></>,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof P;

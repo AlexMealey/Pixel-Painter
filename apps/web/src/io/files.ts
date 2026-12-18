@@ -8,6 +8,12 @@ type PickerType = { description: string; accept: Record<string, string[]> };
 export const PXP_TYPE: PickerType = { description: 'Pixel Painter project', accept: { 'application/x-pixel-painter': ['.pxp'] } };
 export const PNG_TYPE: PickerType = { description: 'PNG image', accept: { 'image/png': ['.png'] } };
 export const IMAGE_TYPES: PickerType = { description: 'Images', accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'] } };
+export const GIF_TYPE: PickerType = { description: 'GIF animation', accept: { 'image/gif': ['.gif'] } };
+export const SVG_TYPE: PickerType = { description: 'SVG image', accept: { 'image/svg+xml': ['.svg'] } };
+export const ASE_TYPE: PickerType = { description: 'Aseprite file', accept: { 'application/x-aseprite': ['.aseprite', '.ase'] } };
+export const ZIP_TYPE: PickerType = { description: 'Zip archive', accept: { 'application/zip': ['.zip'] } };
+export const DRAWING_TYPES: PickerType = { description: 'Drawings', accept: { 'application/x-pixel-painter': ['.pxp'], 'application/x-aseprite': ['.aseprite', '.ase'] } };
+export const PACK_TYPES: PickerType = { description: 'Resource pack or Minecraft .jar', accept: { 'application/zip': ['.zip', '.jar'] } };
 export const PALETTE_TYPES: PickerType = { description: 'Palettes', accept: { 'text/plain': ['.gpl', '.pal', '.hex', '.txt'] } };
 
 interface FsWindow {

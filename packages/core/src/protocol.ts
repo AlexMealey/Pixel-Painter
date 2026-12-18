@@ -64,7 +64,7 @@ export interface EditMeta {
 export const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
 const PX_MAP_RE = /^px:[A-Za-z0-9_-]{1,40}:[A-Za-z0-9_-]{1,40}$/;
 const PX_KEY_RE = /^-?\d{1,5},-?\d{1,5}$/;
-const META_KEYS = new Set(['width', 'height', 'originX', 'originY', 'name', 'createdAt']);
+const META_KEYS = new Set(['width', 'height', 'originX', 'originY', 'name', 'createdAt', 'guide']);
 const OBJ_KEYS: Record<string, Set<string>> = {
   layers: new Set(['name', 'visible', 'locked', 'opacity', 'isReference', 'order']),
   frames: new Set(['duration', 'order']),

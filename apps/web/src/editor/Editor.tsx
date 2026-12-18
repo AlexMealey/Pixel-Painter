@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  History, Change, Raster, uid, writePxp, exportPng, resizeCanvas, writeRaster,
+  History, Change, Raster, uid, writePxp, resizeCanvas, writeRaster,
 } from '@pp/core';
 import { CanvasView } from './CanvasView';
 import { ToolEngine } from './engine';
@@ -11,7 +11,7 @@ import {
   openDrawing, OpenDrawing, loadHistory, saveHistory, saveThumbnail, getFileHandle, setFileHandle,
   importPxpAsDrawing, updateDrawingRec,
 } from '../store/library';
-import { saveFile, openFile, PXP_TYPE, PNG_TYPE, IMAGE_TYPES, decodeImageFile, baseName, download } from '../io/files';
+import { saveFile, openFile, PXP_TYPE, DRAWING_TYPES, IMAGE_TYPES, decodeImageFile, baseName, download } from '../io/files';
 import { navigate } from '../router';
 import { Toolbar, ToolOptions } from '../components/Toolbar';
 import { ColorPanel, PalettePanel } from '../components/ColorPanel';
@@ -21,20 +21,25 @@ import { MenuBar, Menu } from '../components/MenuBar';
 import { Icon } from '../components/Icon';
 import { ResizeDialog } from '../dialogs/ResizeDialog';
 import { ImportDialog, ImportResult } from '../dialogs/ImportDialog';
-import { ExportDialog, SettingsDialog, ShortcutsDialog } from '../dialogs/MiscDialogs';
+import { SettingsDialog, ShortcutsDialog } from '../dialogs/MiscDialogs';
+import { ExportDialog } from '../dialogs/ExportDialog';
+import { PackDialog } from '../dialogs/PackDialog';
+import { Timeline, frameActions, usePlayback } from '../components/Timeline';
+import { MinecraftPanel, GuideLabels, useMcView } from '../components/Minecraft';
+import { ReferencePanel } from '../components/ReferencePanel';
 import { HistoryDialog } from '../dialogs/HistoryDialog';
 import { ShareDialog } from '../dialogs/ShareDialog';
 import { TimelapseDialog } from '../dialogs/TimelapseDialog';
 import { DocProvider, useDocSync } from '../sync/docSync';
 import { useComments, loadComments } from '../sync/comments';
 import { PresenceLayer, PresenceAvatars, CommentPins, CommentsPanel, HeatmapLayer, useCollabView } from '../components/Collab';
-import { useLibrary, resetLocalDrawing } from '../store/library';
+import { useLibrary, resetLocalDrawing, isDrawingFile } from '../store/library';
 import { pullLibrary } from '../sync/metaSync';
 import { useSession } from '../store/session';
 
 type Dialog =
   | { kind: 'resize' } | { kind: 'export' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'history' }
-  | { kind: 'share' } | { kind: 'timelapse' }
+  | { kind: 'share' } | { kind: 'timelapse' } | { kind: 'pack' }
   | { kind: 'import'; source: Raster; name: string };
 
 export function EditorPage({ id }: { id: string }) {
@@ -178,12 +183,17 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     requestAnimationFrame(() => view.current?.fit());
   }, [drawing, history, rec.id]);
 
-  // keep the active layer valid when layers change (undo of an add, a collaborator deleting one, ...)
+  // keep the active layer and frame valid when they change (undo of an add, a collaborator deleting one, ...)
   const layers = drawing.layers();
   const layerId = useEditor((s) => s.layerId);
   useEffect(() => {
     if (layers.length && !layers.some((l) => l.id === layerId)) useEditor.getState().set({ layerId: layers[layers.length - 1].id });
   }, [layers, layerId]);
+  const frames = drawing.frames();
+  const frameId = useEditor((s) => s.frameId);
+  useEffect(() => {
+    if (frames.length && !frames.some((f) => f.id === frameId)) useEditor.getState().set({ frameId: frames[0].id });
+  }, [frames, frameId]);
 
   const apply = useCallback((label: string, fn: (c: Change) => void) => {
     if (engine.readOnly) return toast('You can view this drawing but not edit it');
@@ -209,11 +219,11 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
   }, [drawing, engine, rec.id]);
 
   const openPxp = useCallback(async () => {
-    const f = await openFile(PXP_TYPE);
+    const f = await openFile(DRAWING_TYPES);
     if (!f) return;
     try {
       const r = await importPxpAsDrawing(rec.projectId, rec.folderId, new Uint8Array(await f.file.arrayBuffer()), baseName(f.name));
-      if (f.handle) await setFileHandle(r.id, f.handle);
+      if (f.handle && f.name.endsWith('.pxp')) await setFileHandle(r.id, f.handle);
       navigate(`/app/d/${r.id}`);
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -252,12 +262,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     if (r.target === 'resize-canvas') requestAnimationFrame(() => view.current?.fit());
   }, [apply, drawing]);
 
-  const exportPNG = useCallback(async (scale: number) => {
-    setDialog(null);
-    engine.commitFloating();
-    const png = exportPng(drawing, useEditor.getState().frameId, scale);
-    await saveFile(new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }), `${drawing.name}${scale > 1 ? `@${scale}x` : ''}.png`, PNG_TYPE);
-  }, [drawing, engine]);
+  const frameOps = useMemo(() => frameActions(drawing, apply), [drawing, apply]);
 
   const rename = useCallback(() => {
     if (engine.readOnly) return;
@@ -308,7 +313,14 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       case 'file.saveAs': return void save(true);
       case 'file.open': return void openPxp();
       case 'file.import': return engine.readOnly ? toast('You can view this drawing but not edit it') : void startImport();
-      case 'file.export': return setDialog({ kind: 'export' });
+      case 'file.export': engine.commitFloating(); return setDialog({ kind: 'export' });
+      case 'frame.prev': return frameOps.prev();
+      case 'frame.next': return frameOps.next();
+      case 'frame.play': return usePlayback.setState((p) => ({ playing: !p.playing && drawing.frames().length > 1 }));
+      case 'frame.new': return frameOps.add(false);
+      case 'frame.duplicate': return frameOps.add(true);
+      case 'view.onion': return s.set({ onion: !s.onion });
+      case 'view.labels': return useMcView.setState((v) => ({ labels: !v.labels }));
       case 'canvas.resize': return setDialog({ kind: 'resize' });
       case 'layer.new': {
         const id = uid();
@@ -318,14 +330,15 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       }
       case 'help.shortcuts': return setDialog({ kind: 'shortcuts' });
     }
-  }, [engine, save, openPxp, startImport, apply, drawing]);
+  }, [engine, save, openPxp, startImport, apply, drawing, frameOps]);
 
   // keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialog) return;
       const t = e.target as HTMLElement;
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+      // typing in a field isn't a shortcut; a focused checkbox or button shouldn't block shortcuts
+      if ((t instanceof HTMLInputElement && !['checkbox', 'radio', 'button'].includes(t.type)) || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
       const s = useEditor.getState();
       if (e.key.startsWith('Arrow') && (s.tool === 'move' || s.floating)) {
         e.preventDefault();
@@ -349,7 +362,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       e.preventDefault();
       const f = e.dataTransfer?.files?.[0];
       if (!f) return;
-      if (f.name.endsWith('.pxp')) {
+      if (isDrawingFile(f.name)) {
         const r = await importPxpAsDrawing(rec.projectId, rec.folderId, new Uint8Array(await f.arrayBuffer()), baseName(f.name));
         navigate(`/app/d/${r.id}`);
       } else if (f.type.startsWith('image/')) startImport(f, f.name);
@@ -366,15 +379,18 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
   const grid = useSettings((s) => s.grid);
   const hasSel = useEditor((s) => !!(s.selection || s.floating));
   const heatmap = useCollabView((s) => s.heatmap);
+  const onion = useEditor((s) => s.onion);
+  const labels = useMcView((s) => s.labels);
 
   const menus: Menu[] = [
     { label: 'File', items: [
       { label: 'Save to file', key: k('file.save'), run: () => run('file.save') },
       { label: 'Save as…', key: k('file.saveAs'), run: () => run('file.saveAs') },
-      { label: 'Open .pxp…', key: k('file.open'), run: () => run('file.open') },
+      { label: 'Open .pxp / Aseprite…', key: k('file.open'), run: () => run('file.open') },
       '-',
       { label: 'Import image…', key: k('file.import'), run: () => run('file.import') },
-      { label: 'Export PNG…', key: k('file.export'), run: () => run('file.export') },
+      { label: 'Export (PNG, GIF, sheet, SVG, Aseprite)…', key: k('file.export'), run: () => run('file.export') },
+      ...(liveProject ? [{ label: 'Resource pack…', run: () => setDialog({ kind: 'pack' }) }] : []),
       { label: 'Download .pxp', run: () => download(new Blob([writePxp(drawing) as Uint8Array<ArrayBuffer>]), `${drawing.name}.pxp`) },
       '-',
       { label: 'Rename drawing…', run: rename, disabled: readOnly },
@@ -405,6 +421,12 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     { label: 'Canvas', items: [
       { label: 'Canvas size…', key: k('canvas.resize'), run: () => run('canvas.resize') },
       { label: 'New layer', key: k('layer.new'), run: () => run('layer.new') },
+      '-',
+      { label: 'New frame', key: k('frame.new'), run: () => run('frame.new'), disabled: readOnly },
+      { label: 'Duplicate frame', key: k('frame.duplicate'), run: () => run('frame.duplicate'), disabled: readOnly },
+      { label: 'Previous frame', key: k('frame.prev'), run: () => run('frame.prev') },
+      { label: 'Next frame', key: k('frame.next'), run: () => run('frame.next') },
+      { label: 'Play / stop', key: k('frame.play'), run: () => run('frame.play'), disabled: frames.length < 2 },
     ] },
     { label: 'View', items: [
       { label: 'Zoom in', key: k('view.zoomIn'), run: () => run('view.zoomIn') },
@@ -413,6 +435,8 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       '-',
       { label: (grid ? '✓ ' : '') + 'Pixel grid', key: k('view.grid'), run: () => run('view.grid') },
       { label: (tilePreview ? '✓ ' : '') + 'Tiled preview', key: k('view.tile'), run: () => run('view.tile') },
+      { label: (onion ? '✓ ' : '') + 'Onion skin', key: k('view.onion'), run: () => run('view.onion') },
+      { label: (labels ? '✓ ' : '') + 'UV guide labels', key: k('view.labels'), run: () => run('view.labels') },
       ...(synced ? [{ label: (heatmap ? '✓ ' : '') + 'Edit heatmap', run: () => useCollabView.setState({ heatmap: !heatmap }) }] : []),
     ] },
     { label: 'Help', items: [
@@ -446,12 +470,14 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
         <Toolbar onBeforeToolChange={() => engine.commitFloating()} collab={synced} />
         <main className="editor-main">
           <CanvasView drawing={drawing} engine={engine} onReady={(api) => (view.current = api)} onHover={synced ? onHover : undefined}>
+            <GuideLabels drawing={drawing} />
             {synced && <>
               <HeatmapLayer drawingId={rec.id} drawing={drawing} />
               <CommentPins drawing={drawing} />
               <PresenceLayer />
             </>}
           </CanvasView>
+          <Timeline drawing={drawing} apply={apply} readOnly={readOnly} />
           <div className="status-bar">
             <span>{TOOL_INFO[tool].label}</span>
             <span>{zoom % 1 ? zoom.toFixed(1) : zoom}×</span>
@@ -465,11 +491,14 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
           <fieldset className="plain" disabled={readOnly}>
             <LayersPanel drawing={drawing} history={history} onCommit={onCommit} />
           </fieldset>
+          <MinecraftPanel drawing={drawing} drawingId={rec.id} project={liveProject} readOnly={readOnly} onOpenPack={() => setDialog({ kind: 'pack' })} />
+          <ReferencePanel drawingId={rec.id} />
           {synced && <CommentsPanel drawing={drawing} drawingId={rec.id} canModerate={!readOnly} isOwner={role === 'owner'} />}
         </aside>
       </div>
       {dialog?.kind === 'resize' && <ResizeDialog drawing={drawing} onApply={(l, fn) => { apply(l, fn); requestAnimationFrame(() => view.current?.fit()); }} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'export' && <ExportDialog width={drawing.width} height={drawing.height} onExport={exportPNG} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'export' && <ExportDialog drawing={drawing} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'pack' && liveProject && <PackDialog project={liveProject} canEdit={!readOnly} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'share' && liveProject && <ShareDialog project={liveProject} drawingId={rec.id} canEdit={!readOnly} onClose={() => setDialog(null)} />}

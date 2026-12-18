@@ -42,9 +42,16 @@ export const ACTIONS = {
   'file.saveAs': 'Save as…',
   'file.open': 'Open file…',
   'file.import': 'Import image…',
-  'file.export': 'Export PNG…',
+  'file.export': 'Export…',
   'canvas.resize': 'Resize canvas…',
   'layer.new': 'New layer',
+  'frame.prev': 'Previous frame',
+  'frame.next': 'Next frame',
+  'frame.play': 'Play / stop animation',
+  'frame.new': 'New empty frame',
+  'frame.duplicate': 'Duplicate frame',
+  'view.onion': 'Toggle onion skin',
+  'view.labels': 'Toggle UV guide labels',
   'help.shortcuts': 'Keyboard shortcuts',
 } as const;
 
@@ -97,6 +104,13 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   'file.export': ['Ctrl+E'],
   'canvas.resize': ['Ctrl+Alt+C'],
   'layer.new': ['Ctrl+Shift+N'],
+  'frame.prev': [','],
+  'frame.next': ['.'],
+  'frame.play': ['P'],
+  'frame.new': ['Alt+N'],
+  'frame.duplicate': ['Alt+D'],
+  'view.onion': ['O'],
+  'view.labels': ['Shift+L'],
   'help.shortcuts': ['?', 'F1'],
 };
 

@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useRef } from 'react';
 import * as Y from 'yjs';
-import { Drawing, Raster, RGBA, blendOver, brushOffsets } from '@pp/core';
+import { Drawing, Raster, RGBA, blendOver, brushOffsets, flatten } from '@pp/core';
 import { ToolEngine, PointerIn } from './engine';
 import { useEditor } from './state';
 import { useSettings } from '../store/settings';
@@ -40,7 +40,9 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
     let cacheFrame = '';
     let artDirty = true;
     let viewDirty = true;
+    let onionDirty = true;
     const rebuild = () => {
+      onionDirty = true;
       caches = new Map();
       cacheFrame = ed().frameId;
       for (const l of drawing.layers()) caches.set(l.id, drawing.readRaster(l.id, cacheFrame));
@@ -65,7 +67,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         if (!name) return;
         if (!name.startsWith('px:')) { full = true; return; }
         const [, layerId, frameId] = name.split(':');
-        if (frameId !== cacheFrame) return;
+        if (frameId !== cacheFrame) { onionDirty = true; return; }
         const r = caches.get(layerId);
         if (!r) { full = true; return; }
         const m = type as unknown as Y.Map<number>;
@@ -117,6 +119,32 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       for (let i = 0; i < out.length; i++) px[i] = toABGR(out[i]);
       actx.putImageData(imageData!, 0, 0);
       artDirty = false;
+    };
+
+    // ---------------------------------------------------------------- onion skin
+    // the previous frame tinted red and the next one tinted blue, drawn faintly over the current frame
+    const onion = document.createElement('canvas');
+    const octx = onion.getContext('2d')!;
+    const buildOnion = () => {
+      onionDirty = false;
+      const w = drawing.width, h = drawing.height;
+      onion.width = w; onion.height = h;
+      const frames = drawing.frames();
+      const i = frames.findIndex((f) => f.id === ed().frameId);
+      const img = new ImageData(w, h);
+      const out = new Uint32Array(img.data.buffer);
+      const tints: [string | undefined, number, number, number][] = [[frames[i - 1]?.id, 255, 40, 60], [frames[i + 1]?.id, 40, 120, 255]];
+      for (const [id, tr, tg, tb] of tints) {
+        if (!id) continue;
+        const r = flatten(drawing, id).data;
+        for (let k = 0; k < r.length; k++) {
+          const c = r[k];
+          if (!(c & 255)) continue;
+          const mix = (v: number, t: number) => (v + t) >> 1;
+          out[k] = toABGR(((mix(c >>> 24, tr) << 24) | (mix((c >>> 16) & 255, tg) << 16) | (mix((c >>> 8) & 255, tb) << 8) | Math.round((c & 255) * 0.4)) >>> 0);
+        }
+      }
+      octx.putImageData(img, 0, 0);
     };
 
     // ---------------------------------------------------------------- selection outline
@@ -179,6 +207,10 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         ctx.globalAlpha = tx || ty ? 0.75 : 1;
         ctx.drawImage(art, ax, ay, w * z, h * z);
         ctx.globalAlpha = 1;
+      }
+      if (s.onion && drawing.frames().length > 1) {
+        if (onionDirty || onion.width !== w || onion.height !== h) buildOnion();
+        ctx.drawImage(onion, X, Y_, w * z, h * z);
       }
 
       // grid

@@ -193,6 +193,11 @@ const MIGRATIONS: string[] = [
   CREATE INDEX audit_kind ON audit_log(kind, time);
   CREATE INDEX audit_user ON audit_log(user_id, time);
   `,
+  // 3: phase 4 (resource packs, templates)
+  `
+  ALTER TABLE projects ADD COLUMN settings TEXT;                       -- JSON: resource pack settings, texture paths
+  ALTER TABLE drawings ADD COLUMN template INTEGER NOT NULL DEFAULT 0; -- offered in the New drawing dialog
+  `,
 ];
 
 export function openDb(dataDir: string | ':memory:'): DB {

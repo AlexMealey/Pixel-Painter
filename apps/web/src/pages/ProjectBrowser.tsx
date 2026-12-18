@@ -3,15 +3,18 @@ import { Drawing } from '@pp/core';
 import {
   useLibrary, createProject, renameProject, deleteProject, createFolder, renameFolder, deleteFolder,
   createDrawing, deleteDrawing, moveDrawing, importPxpAsDrawing, setFileHandle, DrawingRec, updateDrawingRec,
-  ProjectRec, guestProjects, copyGuestProject, uploadProject,
+  ProjectRec, guestProjects, copyGuestProject, uploadProject, loadDrawingDoc, createFromDrawing,
 } from '../store/library';
+import { createFromTemplate, templateById } from '@pp/mc';
+import { NewDrawingDialog, NewDrawingSpec } from '../dialogs/NewDrawingDialog';
+import { PackDialog } from '../dialogs/PackDialog';
 import { navigate } from '../router';
 import { useSession } from '../store/session';
 import { AccountDialog } from '../dialogs/AccountDialog';
 import { Modal } from '../dialogs/Modal';
 import { ShareDialog } from '../dialogs/ShareDialog';
-import { NewDrawingDialog, SettingsDialog } from '../dialogs/MiscDialogs';
-import { openFile, PXP_TYPE, baseName } from '../io/files';
+import { SettingsDialog } from '../dialogs/MiscDialogs';
+import { openFile, DRAWING_TYPES, baseName } from '../io/files';
 import { InstallButton } from '../components/Install';
 import { toast } from '../editor/state';
 import { Icon } from '../components/Icon';
@@ -68,7 +71,7 @@ export function ProjectBrowser() {
   const { projects, folders, drawings, loaded, refresh } = useLibrary();
   const [projectId, setProjectId] = useState<string | null>(() => localStorage.getItem('pp-last-project'));
   const [folderId, setFolderId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<'new' | 'settings' | 'account' | 'project' | 'share' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'account' | 'project' | 'share' | 'pack' | null>(null);
   const { status, user, online } = useSession();
   const pulled = useLibrary((s) => s.pulled);
   const signedIn = status === 'user';
@@ -95,19 +98,26 @@ export function ProjectBrowser() {
   const subFolders = pFolders.filter((f) => f.parentId === folderId).sort((a, b) => a.name.localeCompare(b.name));
   const items = drawings.filter((d) => d.projectId === projectId && d.folderId === folderId).sort((a, b) => b.updatedAt - a.updatedAt);
 
-  const newDrawing = async (name: string, w: number, h: number) => {
+  const newDrawing = async (spec: NewDrawingSpec) => {
     if (!projectId) return;
-    const rec = await createDrawing(projectId, folderId, name, (doc) => Drawing.create({ width: w, height: h, name }, doc));
+    let rec: DrawingRec;
+    if (spec.kind === 'blank') rec = await createDrawing(projectId, folderId, spec.name, (doc) => Drawing.create({ width: spec.width, height: spec.height, name: spec.name }, doc));
+    else if (spec.kind === 'mc') rec = await createDrawing(projectId, folderId, spec.name, (doc) => createFromTemplate(templateById(spec.templateId)!, doc, spec.name));
+    else {
+      const src = await loadDrawingDoc(spec.drawingId);
+      if (!src) return toast('That template isn’t on this device yet. Open it once while online.', 'error');
+      rec = await createFromDrawing(projectId, folderId, spec.name, src);
+    }
     navigate(`/app/d/${rec.id}`);
   };
 
   const openPxp = async () => {
     if (!projectId) return;
-    const f = await openFile(PXP_TYPE);
+    const f = await openFile(DRAWING_TYPES);
     if (!f) return;
     try {
       const rec = await importPxpAsDrawing(projectId, folderId, new Uint8Array(await f.file.arrayBuffer()), baseName(f.name));
-      if (f.handle) await setFileHandle(rec.id, f.handle);
+      if (f.handle && f.name.endsWith('.pxp')) await setFileHandle(rec.id, f.handle);
       navigate(`/app/d/${rec.id}`);
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -172,8 +182,9 @@ export function ProjectBrowser() {
                 {canEdit && <>
                   <button className="primary" onClick={() => setDialog('new')}>+ New drawing</button>
                   <button onClick={() => { const n = prompt('Folder name'); if (n) createFolder(project.id, folderId, n); }}>+ Folder</button>
-                  <button onClick={openPxp}>Open file…</button>
+                  <button onClick={openPxp} title="Open a .pxp or Aseprite file as a new drawing">Open file…</button>
                 </>}
+                <button onClick={() => setDialog('pack')} title="Build a Minecraft resource pack from this project"><Icon name="cube" size={16} /> Resource pack</button>
                 <details className="more">
                   <summary>Project ▾</summary>
                   <div className="more-menu">
@@ -204,7 +215,7 @@ export function ProjectBrowser() {
                     <button className="card-main" onClick={() => navigate(`/app/d/${d.id}`)}>
                       <Thumb rec={d} />
                       <span>{d.name}</span>
-                      <span className="muted small">{d.width} × {d.height}</span>
+                      <span className="muted small">{d.width} × {d.height}{d.template ? ' · template' : ''}</span>
                     </button>
                     {canEdit && <div className="card-actions">
                       <select value={d.folderId ?? ''} onChange={(e) => moveDrawing(d.id, e.target.value || null)} title="Move to folder" aria-label="Move to folder">
@@ -212,6 +223,10 @@ export function ProjectBrowser() {
                         {pFolders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                       </select>
                       <button className="link small" onClick={() => { const n = prompt('Rename drawing', d.name); if (n) updateDrawingRec(d.id, { name: n }); }}>Rename</button>
+                      <button className="link small" aria-pressed={!!d.template} title="Offer this drawing in New drawing → My templates"
+                        onClick={() => { void updateDrawingRec(d.id, { template: !d.template }); toast(d.template ? `“${d.name}” is no longer a template` : `“${d.name}” is now a template`); }}>
+                        {d.template ? 'Unmark template' : 'Use as template'}
+                      </button>
                       <button className="link small danger" onClick={() => confirm(project.localOnly || !signedIn ? `Delete "${d.name}" from this device?` : `Delete "${d.name}" for everyone in this project?`) && deleteDrawing(d.id)}>Delete</button>
                     </div>}
                   </div>
@@ -227,7 +242,8 @@ export function ProjectBrowser() {
           )}
         </main>
       </div>
-      {dialog === 'new' && <NewDrawingDialog onClose={() => setDialog(null)} onCreate={(n, w, h) => { setDialog(null); newDrawing(n, w, h); }} />}
+      {dialog === 'new' && <NewDrawingDialog onClose={() => setDialog(null)} onCreate={(spec) => { setDialog(null); void newDrawing(spec); }} />}
+      {dialog === 'pack' && project && <PackDialog project={project} canEdit={canEdit} onClose={() => setDialog(null)} />}
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog === 'account' && <AccountDialog onClose={() => setDialog(null)} />}
       {dialog === 'share' && project && <ShareDialog project={project} canEdit={canEdit} onClose={() => setDialog(null)} />}

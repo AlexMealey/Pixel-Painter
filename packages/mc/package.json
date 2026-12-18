@@ -1,0 +1,16 @@
+{
+  "name": "@pp/mc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "tsc -p ."
+  },
+  "dependencies": {
+    "@pp/core": "^0.1.0",
+    "fflate": "^0.8.4",
+    "yjs": "^13.6.33"
+  }
+}
