@@ -1,4 +1,5 @@
 import { useEditor, TOOL_INFO, Tool } from '../editor/state';
+import { MODEL_TOOLS } from '../editor/engine';
 import { useSettings } from '../store/settings';
 import { Action } from '../editor/keymap';
 import { Icon } from './Icon';
@@ -10,7 +11,9 @@ const GROUPS: Tool[][] = [
   ['select', 'lasso', 'wand', 'move'],
 ];
 
-export function Toolbar({ onBeforeToolChange, collab = false, iso = false }: { onBeforeToolChange: () => void; collab?: boolean; iso?: boolean }) {
+export function Toolbar({ onBeforeToolChange, collab = false, iso = false, modelOnly = false }: {
+  onBeforeToolChange: () => void; collab?: boolean; iso?: boolean; /** Only the 3D view is open. */ modelOnly?: boolean;
+}) {
   const tool = useEditor((s) => s.tool);
   const set = useEditor((s) => s.set);
   const bindings = useSettings((s) => s.bindings);
@@ -20,12 +23,13 @@ export function Toolbar({ onBeforeToolChange, collab = false, iso = false }: { o
         <div key={i} className="tool-group">
           {g.filter((t) => t !== 'isobox' || iso).map((t) => {
             const info = TOOL_INFO[t];
+            const mapOnly = modelOnly && !MODEL_TOOLS.includes(t);
             const keys = bindings[info.action as Action]?.join(', ');
             return (
               <button
                 key={t}
-                className={'tool' + (tool === t ? ' active' : '')}
-                title={`${info.label}${keys ? ` (${keys})` : ''}`}
+                className={'tool' + (tool === t ? ' active' : '') + (mapOnly ? ' map-only' : '')}
+                title={`${info.label}${keys ? ` (${keys})` : ''}${mapOnly ? ': works on the 2D map' : ''}`}
                 aria-pressed={tool === t}
                 onClick={() => { if (t !== 'move') onBeforeToolChange(); set({ tool: t }); }}
               >
@@ -40,7 +44,7 @@ export function Toolbar({ onBeforeToolChange, collab = false, iso = false }: { o
 }
 
 /** Per-tool options shown in the bar above the canvas. */
-export function ToolOptions({ onTransform, onDeselect, isoTile }: { isoTile?: number; onTransform: (k: 'flipH' | 'flipV' | 'rotate') => void; onDeselect: () => void }) {
+export function ToolOptions({ onTransform, onDeselect, isoTile, modelOnly = false }: { isoTile?: number; modelOnly?: boolean; onTransform: (k: 'flipH' | 'flipV' | 'rotate') => void; onDeselect: () => void }) {
   const s = useEditor();
   const t = s.tool;
   const brush = ['pencil', 'eraser', 'shade', 'dither', 'line'].includes(t);
@@ -130,6 +134,7 @@ export function ToolOptions({ onTransform, onDeselect, isoTile }: { isoTile?: nu
         </>
       )}
       <span className="spacer" />
+      {!modelOnly && <>
       <label className="check" title="Mirror across the vertical centre line (Alt+H)">
         <input type="checkbox" checked={s.symH} onChange={(e) => s.set({ symH: e.target.checked })} /> Mirror ↔
       </label>
@@ -139,6 +144,7 @@ export function ToolOptions({ onTransform, onDeselect, isoTile }: { isoTile?: nu
       <label className="check" title="Strokes wrap around the edges, for seamless tiles">
         <input type="checkbox" checked={s.tileDraw} onChange={(e) => s.set({ tileDraw: e.target.checked })} /> Wrap
       </label>
+      </>}
     </div>
   );
 }

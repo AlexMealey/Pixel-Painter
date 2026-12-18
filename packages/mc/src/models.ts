@@ -16,6 +16,10 @@ export interface Box {
   pos: [number, number, number];
   /** Outer layer (hat, jacket, ...), drawn slightly larger. */
   overlay?: boolean;
+  /** How much bigger each side is drawn (outer layer). */
+  inflate?: number;
+  /** Body part an outer layer belongs to (defaults to the box's own name). */
+  part?: string;
   faceNames?: Partial<Record<FaceName, string>>;
 }
 
@@ -42,9 +46,11 @@ export function boxFaces(b: Box): FaceRect[] {
 
 function player(slim: boolean): Box[] {
   const aw = slim ? 3 : 4;
+  // each outer part is a hair smaller than the last, so overlapping ones never share a plane and flicker
+  let inflate = 0.51;
   const part = (name: string, size: [number, number, number], pos: [number, number, number], uv: [number, number], outer: [number, number], outerName: string): Box[] => [
     { name, size, pos, uv },
-    { name: outerName, size, pos, uv: outer, overlay: true },
+    { name: outerName, size, pos, uv: outer, overlay: true, part: name, inflate: (inflate -= 0.01) },
   ];
   return [
     ...part('Head', [8, 8, 8], [-4, -32, -4], [0, 0], [32, 0], 'Hat'),

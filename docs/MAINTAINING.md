@@ -220,6 +220,8 @@ features:
 - [ ] **A real pen tablet:** pressure, the eraser end and palm rejection, with tablet support on.
       Also check the pen draws like a mouse with it off.
 - [ ] **Touch** (Settings → Touch gestures): a two-finger pan, a pinch zoom, and a two-finger tap to undo.
+- [ ] **3D painting** (a skin, key 3): paint, turn and zoom with a mouse in Firefox and Safari, with a finger, and with a
+      pen. The outlined pixel must be the one under the pointer. Also try full screen on a phone or tablet.
 - [ ] **Minecraft:**
   - Build a resource pack and load it in the game.
   - Check a block, a skin and an animated texture.

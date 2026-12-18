@@ -3,6 +3,7 @@ import {
   brushOffsets, symmetryPoints, wrap, floodMask, ditherOn, gradientT, lerpColor, shade, polygonMask, rectMask,
   combineMasks, extract, flipH, flipV, rotate90, floatingMask, Floating, composite, encodePng, decodePng, maskBounds,
 } from '@pp/core';
+import type { FaceArea } from '@pp/mc';
 import { useEditor, Tool, toast } from './state';
 import { useSettings } from '../store/settings';
 
@@ -17,11 +18,18 @@ export interface PointerIn {
   shift: boolean;
   ctrl: boolean;
   alt: boolean;
+  /** Painting on the 3D model: the texture area of the face under the pointer. Nothing is painted outside it. */
+  face?: FaceArea;
 }
+
+const inArea = (x: number, y: number, f: FaceArea) => x >= f.x && y >= f.y && x < f.x + f.w && y < f.y + f.h;
+const sameArea = (a?: FaceArea, b?: FaceArea) => a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
 
 type Mode = 'replace' | 'add' | 'subtract';
 
 const PAINT_TOOLS: Tool[] = ['pencil', 'eraser', 'shade', 'dither'];
+/** Tools that work on the 3D model; the others need the flat map. */
+export const MODEL_TOOLS: Tool[] = [...PAINT_TOOLS, 'bucket', 'replace', 'picker'];
 
 /** Internal clipboard (also mirrored to the system clipboard as PNG when allowed). */
 let clipboard: Floating | null = null;
@@ -40,6 +48,7 @@ export class ToolEngine {
     tool: Tool; change: Change | null; color: RGBA; start: Pt; last: Pt; path: Pt[];
     original: Map<number, RGBA>; touched: Set<number>; shift: boolean; ctrl: boolean; alt: boolean;
     pressure: number; pen: boolean; mode: Mode; moveFrom?: Pt; secondaryBtn: boolean;
+    face?: FaceArea; /** The pointer left the model during the stroke. */ gap: boolean;
   } = null;
   private floatingChange: Change | null = null;
   private lastPoint: Pt | null = null;
@@ -55,6 +64,9 @@ export class ToolEngine {
   readOnly = false;
   /** Set when the drawing supports comments: called with the dragged area (canvas pixels, inclusive). */
   onCommentArea: ((x0: number, y0: number, x1: number, y1: number) => void) | null = null;
+  /** Mirror painting on the 3D model: the matching texture pixel on the other side, if any. */
+  modelMirror: ((x: number, y: number) => Pt | null) | null = null;
+
   private blocked(): boolean {
     if (this.readOnly) toast('You can view this drawing but not edit it');
     return this.readOnly;
@@ -93,19 +105,21 @@ export class ToolEngine {
     this.active = {
       tool, change: null, color, start: [x, y], last: [x, y], path: [[x, y]], original: new Map(), touched: new Set(),
       shift: p.shift, ctrl: p.ctrl, alt: p.alt, pressure, pen: p.pen, mode, secondaryBtn: button === 2,
+      face: p.face, gap: false,
     };
     const a = this.active;
 
     switch (tool) {
       case 'pencil': case 'eraser': case 'shade': case 'dither': {
         a.change = this.drawing.change({ tool, layerId: this.s.layerId, frameId: this.s.frameId });
-        if (p.shift && this.lastPoint && (tool === 'pencil' || tool === 'eraser')) {
+        // on the model a straight line only makes sense within one face
+        if (p.shift && this.lastPoint && (tool === 'pencil' || tool === 'eraser') && (!p.face || inArea(...this.lastPoint, p.face))) {
           for (const [lx, ly] of line(this.lastPoint[0], this.lastPoint[1], x, y)) this.plot(lx, ly);
         } else this.plot(x, y);
         break;
       }
       case 'bucket': case 'replace': {
-        this.fill(x, y, color, tool === 'replace' ? false : !p.shift && this.s.contiguous, tool);
+        this.fill(x, y, color, tool === 'replace' ? false : !p.shift && this.s.contiguous, tool, p.face);
         this.active = null;
         break;
       }
@@ -141,6 +155,12 @@ export class ToolEngine {
     if (p.pen && useSettings.getState().tablet) a.pressure = p.pressure;
     switch (a.tool) {
       case 'pencil': case 'eraser': case 'shade': case 'dither': {
+        if (p.face && (a.gap || !sameArea(p.face, a.face))) {
+          // another face: far away on the texture, so start again there instead of joining up
+          a.face = p.face; a.gap = false; a.path = [[x, y]];
+          this.plot(x, y);
+          break;
+        }
         if (x === a.last[0] && y === a.last[1]) return;
         const seg = line(a.last[0], a.last[1], x, y).slice(1);
         for (const [lx, ly] of seg) this.plot(lx, ly);
@@ -172,6 +192,9 @@ export class ToolEngine {
     a.last = [x, y];
     this.s.redraw();
   }
+
+  /** The pointer moved off the 3D model: don't join the stroke across the gap. */
+  gap() { if (this.active) this.active.gap = true; }
 
   up() {
     const a = this.active;
@@ -236,6 +259,31 @@ export class ToolEngine {
 
   // ---------------------------------------------------------------- painting
 
+  /** Pixels a brush of `size` covers at (x, y), with symmetry and tiling, or kept to one face of the model. */
+  private covered(x: number, y: number, size: number, face?: FaceArea): Pt[] {
+    const s = this.s, w = this.drawing.width, h = this.drawing.height;
+    const pts: Pt[] = [];
+    const centres: Pt[] = face ? [[x, y]] : symmetryPoints(x, y, { horizontal: s.symH, vertical: s.symV, width: w, height: h });
+    for (const [cx, cy] of centres) for (const [ox, oy] of brushOffsets(size, s.brushShape)) {
+      let px = cx + ox, py = cy + oy;
+      if (face && !inArea(px, py, face)) continue;
+      if (!face && s.tileDraw) [px, py] = wrap(px, py, w, h);
+      pts.push([px, py]);
+    }
+    if (this.modelMirror) for (const [px, py] of [...pts]) {
+      const t = this.modelMirror(px, py);
+      if (t) pts.push(t);
+    }
+    return pts;
+  }
+
+  /** What the current tool would touch at (x, y), for the hover outline. */
+  footprint(x: number, y: number, face?: FaceArea): Pt[] {
+    const size = PAINT_TOOLS.includes(this.s.tool) ? this.s.brushSize : 1;
+    const pts = this.s.tool === 'picker' ? [[x, y] as Pt] : this.covered(x, y, size, face);
+    return pts.filter(([px, py]) => px >= 0 && py >= 0 && px < this.drawing.width && py < this.drawing.height);
+  }
+
   /** Paint the brush at (x, y), applying size, pressure, symmetry, tiling and the selection mask. */
   private plot(x: number, y: number) {
     const a = this.active!;
@@ -249,14 +297,7 @@ export class ToolEngine {
       if (settings.pressure === 'size') size = Math.max(1, Math.round(s.brushSize * a.pressure));
       if (settings.pressure === 'dither') ditherLevel = Math.max(1, Math.round(16 * a.pressure));
     }
-    const centres: Pt[] = symmetryPoints(x, y, { horizontal: s.symH, vertical: s.symV, width: w, height: h });
-    const targets: Pt[] = [];
-    for (const [cx, cy] of centres)
-      for (const [ox, oy] of brushOffsets(size, s.brushShape)) {
-        let px = cx + ox, py = cy + oy;
-        if (s.tileDraw) [px, py] = wrap(px, py, w, h);
-        targets.push([px, py]);
-      }
+    const targets = this.covered(x, y, size, a.face);
     const c = a.change!;
     const { layerId, frameId } = s;
     c.run(() => {
@@ -286,8 +327,7 @@ export class ToolEngine {
       if (path.length >= 3 && isLCorner(path[path.length - 3], path[path.length - 2], path[path.length - 1])) {
         const [mx, my] = path[path.length - 2];
         c.run(() => {
-          for (const [cx, cy] of symmetryPoints(mx, my, { horizontal: s.symH, vertical: s.symV, width: w, height: h })) {
-            const [px, py] = s.tileDraw ? wrap(cx, cy, w, h) : [cx, cy];
+          for (const [px, py] of this.covered(mx, my, 1, a.face)) {
             const i = py * w + px;
             if (a.original.has(i)) c.setPixel(layerId, frameId, px, py, a.original.get(i)!);
           }
@@ -297,11 +337,27 @@ export class ToolEngine {
     }
   }
 
-  private fill(x: number, y: number, color: RGBA, contiguous: boolean, tool: Tool) {
+  private fill(x: number, y: number, color: RGBA, contiguous: boolean, tool: Tool, face?: FaceArea) {
     const d = this.drawing, s = this.s;
     if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
     const r = d.readRaster(s.layerId, s.frameId);
-    const m = floodMask(r, x, y, s.tolerance, contiguous, s.selection);
+    // replace changes a colour everywhere; a bucket on the model stays on the face it was used on
+    let limit = s.selection;
+    if (face && tool === 'bucket') {
+      limit = new Uint8Array(d.width * d.height);
+      for (let py = face.y; py < face.y + face.h; py++) for (let px = face.x; px < face.x + face.w; px++) {
+        const i = py * d.width + px;
+        if (r.inBounds(px, py) && (!s.selection || s.selection[i])) limit[i] = 1;
+      }
+    }
+    const m = floodMask(r, x, y, s.tolerance, contiguous, limit);
+    if (this.modelMirror && tool === 'bucket') {
+      const own = m.slice();
+      for (let i = 0; i < own.length; i++) {
+        const t = own[i] ? this.modelMirror(i % d.width, (i / d.width) | 0) : null;
+        if (t && r.inBounds(...t) && (!s.selection || s.selection[t[1] * d.width + t[0]])) m[t[1] * d.width + t[0]] = 1;
+      }
+    }
     const c = d.change({ tool, layerId: s.layerId, frameId: s.frameId });
     c.run(() => { for (let i = 0; i < m.length; i++) if (m[i]) c.setPixel(s.layerId, s.frameId, i % d.width, (i / d.width) | 0, color); });
     this.finish(c, tool, color);
@@ -347,8 +403,7 @@ export class ToolEngine {
       return;
     }
     for (const [bx, by, col] of pts)
-      for (const [cx, cy] of symmetryPoints(bx, by, { horizontal: s.symH, vertical: s.symV, width: w, height: h })) {
-        const [px, py] = s.tileDraw ? wrap(cx, cy, w, h) : [cx, cy];
+      for (const [px, py] of this.covered(bx, by, 1)) {
         if (px < 0 || py < 0 || px >= w || py >= h) continue;
         const i = py * w + px;
         if (s.selection && !s.selection[i]) continue;
