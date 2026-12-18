@@ -1,9 +1,39 @@
 import { useState } from 'react';
 import { Modal } from './Modal';
 import { useSettings, PressureMode, BarrelAction } from '../store/settings';
+import { Drawing, IsoGuide, defaultGuide } from '@pp/core';
+import { IsoTileField } from '../components/IsoTileField';
+import { useStructure } from '../components/LayersPanel';
 import { ACTIONS, Action, GESTURES, comboFromEvent } from '../editor/keymap';
 
-export function SettingsDialog({ onClose }: { onClose: () => void }) {
+interface DrawingSettingsProps { drawing: Drawing; readOnly: boolean; setGuide: (g: IsoGuide) => void }
+
+/** Settings kept with the open drawing, so everyone working on it sees the same grid. */
+function DrawingSettings({ drawing, readOnly, setGuide }: DrawingSettingsProps) {
+  useStructure(drawing);
+  const g = drawing.isoGuide ?? { ...defaultGuide(drawing.width, drawing.height), on: false };
+  const setTile = (tile: number) => {
+    const was = defaultGuide(drawing.width, drawing.height, g.tile);
+    const moved = g.x !== was.x || g.y !== was.y;
+    setGuide(moved ? { ...g, tile } : defaultGuide(drawing.width, drawing.height, tile));
+  };
+  return (
+    <fieldset disabled={readOnly}>
+      <legend>This drawing</legend>
+      <label className="check"><input type="checkbox" checked={g.on} onChange={(e) => setGuide({ ...g, on: e.target.checked })} /> Isometric grid</label>
+      {g.on && <>
+        <IsoTileField value={g.tile} onChange={setTile} />
+        <div className="row">
+          <label className="field">Grid offset X<input type="number" value={g.x} onChange={(e) => setGuide({ ...g, x: +e.target.value })} /></label>
+          <label className="field">Grid offset Y<input type="number" value={g.y} onChange={(e) => setGuide({ ...g, y: +e.target.value })} /></label>
+        </div>
+      </>}
+      <p className="muted small">Saved with the drawing{readOnly ? '. You can view this drawing but not edit it' : ', for everyone who works on it'}. Replaces the major grid; hold Shift with the Line tool to draw along it.</p>
+    </fieldset>
+  );
+}
+
+export function SettingsDialog({ onClose, current }: { onClose: () => void; current?: DrawingSettingsProps }) {
   const s = useSettings();
   return (
     <Modal title="Settings" onClose={onClose} wide footer={<button className="primary" onClick={onClose}>Done</button>}>
@@ -29,6 +59,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <label className="field">Checker B<input type="color" value={s.checkerB} onChange={(e) => s.set({ checkerB: e.target.value })} /></label>
           </div>
         </fieldset>
+        {current && <DrawingSettings {...current} />}
         <fieldset>
           <legend>Drawing tablet</legend>
           <label className="check"><input type="checkbox" checked={s.tablet} onChange={(e) => s.set({ tablet: e.target.checked })} /> Enable tablet support</label>

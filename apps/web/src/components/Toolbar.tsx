@@ -5,12 +5,12 @@ import { Icon } from './Icon';
 
 const GROUPS: Tool[][] = [
   ['pencil', 'eraser', 'bucket', 'picker'],
-  ['line', 'rect', 'ellipse', 'gradient'],
+  ['line', 'rect', 'ellipse', 'gradient', 'isobox'],
   ['shade', 'dither', 'replace'],
   ['select', 'lasso', 'wand', 'move'],
 ];
 
-export function Toolbar({ onBeforeToolChange, collab = false }: { onBeforeToolChange: () => void; collab?: boolean }) {
+export function Toolbar({ onBeforeToolChange, collab = false, iso = false }: { onBeforeToolChange: () => void; collab?: boolean; iso?: boolean }) {
   const tool = useEditor((s) => s.tool);
   const set = useEditor((s) => s.set);
   const bindings = useSettings((s) => s.bindings);
@@ -18,7 +18,7 @@ export function Toolbar({ onBeforeToolChange, collab = false }: { onBeforeToolCh
     <nav className="toolbar" aria-label="Tools">
       {(collab ? [...GROUPS, ['comment'] as Tool[]] : GROUPS).map((g, i) => (
         <div key={i} className="tool-group">
-          {g.map((t) => {
+          {g.filter((t) => t !== 'isobox' || iso).map((t) => {
             const info = TOOL_INFO[t];
             const keys = bindings[info.action as Action]?.join(', ');
             return (
@@ -40,7 +40,7 @@ export function Toolbar({ onBeforeToolChange, collab = false }: { onBeforeToolCh
 }
 
 /** Per-tool options shown in the bar above the canvas. */
-export function ToolOptions({ onTransform, onDeselect }: { onTransform: (k: 'flipH' | 'flipV' | 'rotate') => void; onDeselect: () => void }) {
+export function ToolOptions({ onTransform, onDeselect, isoTile }: { isoTile?: number; onTransform: (k: 'flipH' | 'flipV' | 'rotate') => void; onDeselect: () => void }) {
   const s = useEditor();
   const t = s.tool;
   const brush = ['pencil', 'eraser', 'shade', 'dither', 'line'].includes(t);
@@ -66,7 +66,15 @@ export function ToolOptions({ onTransform, onDeselect }: { onTransform: (k: 'fli
           <input type="checkbox" checked={s.pixelPerfect} onChange={(e) => s.set({ pixelPerfect: e.target.checked })} /> Pixel-perfect
         </label>
       )}
-      {(t === 'rect' || t === 'ellipse') && (
+      {t === 'isobox' && (
+        <label className="slider compact" title="0 draws a flat tile">
+          <span>Height</span>
+          <input type="range" min={0} max={128} value={s.isoHeight ?? (isoTile ?? 32) / 2} onChange={(e) => s.set({ isoHeight: +e.target.value })} />
+          <span className="num">{s.isoHeight ?? (isoTile ?? 32) / 2}</span>
+        </label>
+      )}
+      {t === 'isobox' && s.isoHeight !== null && <button onClick={() => s.set({ isoHeight: null })} title="Half the tile size">Auto height</button>}
+      {(t === 'rect' || t === 'ellipse' || t === 'isobox') && (
         <label className="check"><input type="checkbox" checked={s.filled} onChange={(e) => s.set({ filled: e.target.checked })} /> Filled (F)</label>
       )}
       {tol && (

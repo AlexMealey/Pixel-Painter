@@ -142,6 +142,15 @@ server {
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 ```
 
+## Isometric drawings
+
+- **Isometric grid** (View menu, or Shift+I): a 2:1 grid, the usual pixel-art angle, whose lines step along the
+  pixels. Set the tile size and offset under Settings → This drawing, or tick it when creating a drawing. It
+  is saved with the drawing (and in `.pxp` files), so collaborators see the same grid. It is never exported.
+- **Shift with the Line tool** follows the grid in even 2-pixel steps, and also snaps to horizontal and vertical.
+- **Isometric box** (Shift+B): drag over tiles to draw a box standing on them, or a flat tile with height 0.
+  Filled boxes get a lighter top and two darker sides.
+
 ## What works in Phase 4
 
 - **Animation**: a timeline under the canvas with frame thumbnails; add, duplicate, reorder and delete

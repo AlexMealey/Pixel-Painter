@@ -36,6 +36,22 @@ test('two devices edit the same drawing live and the server logs who did what', 
   await a.context.close(); await b.context.close();
 });
 
+test('the isometric grid is shared with other devices', async ({ browser }) => {
+  const username = await makeUser('iso');
+  const a = await signedInPage(browser, username);
+  await newDrawing(a.page, 'iso tile');
+  await a.page.keyboard.press('Shift+I');
+  await expect(syncStatus(a.page)).toHaveText('Saved');
+  const b = await signedInPage(browser, username);
+  await openSame(b.page, a.page.url());
+  const on = (p: Page) => p.evaluate(() => (window as any).__pp.drawing.iso?.tile ?? null);
+  await expect.poll(() => on(b.page)).toBe(await on(a.page));
+  expect(await on(a.page)).not.toBeNull();
+  await b.page.keyboard.press('Shift+I');
+  await expect.poll(() => on(a.page)).toBeNull();
+  await a.context.close(); await b.context.close();
+});
+
 test('edits made offline are kept, survive a reload, and sync (marked offline) on reconnect', async ({ browser }) => {
   const username = await makeUser('offline');
   const a = await signedInPage(browser, username);

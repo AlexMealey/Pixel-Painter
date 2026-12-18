@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { parseGuide } from './iso';
 
 /**
  * WebSocket protocol for drawing sync (binary, lib0 varint framing):
@@ -64,7 +65,7 @@ export interface EditMeta {
 export const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
 const PX_MAP_RE = /^px:[A-Za-z0-9_-]{1,40}:[A-Za-z0-9_-]{1,40}$/;
 const PX_KEY_RE = /^-?\d{1,5},-?\d{1,5}$/;
-const META_KEYS = new Set(['width', 'height', 'originX', 'originY', 'name', 'createdAt', 'guide']);
+const META_KEYS = new Set(['width', 'height', 'originX', 'originY', 'name', 'createdAt', 'guide', 'iso']);
 const OBJ_KEYS: Record<string, Set<string>> = {
   layers: new Set(['name', 'visible', 'locked', 'opacity', 'isReference', 'order']),
   frames: new Set(['duration', 'order']),
@@ -154,6 +155,7 @@ export function validateUpdate(update: Uint8Array, maxCanvas: number, doc?: Y.Do
       const v = content.arr[0];
       if ((key === 'width' || key === 'height') && !(Number.isInteger(v) && (v as number) >= 1 && (v as number) <= maxCanvas)) return 'canvas size out of range';
       if (key === 'name' && (typeof v !== 'string' || v.length > 120)) return 'bad name';
+      if (key === 'iso' && v !== undefined && v !== null && !parseGuide(v)) return 'bad isometric grid';
     } else if (top === 'layers' || top === 'frames') {
       if (!ID_RE.test(key)) return `bad ${top} id`;
       if (!(content instanceof Y.ContentType) || !(content.type instanceof Y.Map)) return `${top} entries must be maps`;

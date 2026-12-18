@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Drawing } from '@pp/core';
+import { Drawing, defaultGuide } from '@pp/core';
 import {
   useLibrary, createProject, renameProject, deleteProject, createFolder, renameFolder, deleteFolder,
   createDrawing, deleteDrawing, moveDrawing, importPxpAsDrawing, setFileHandle, DrawingRec, updateDrawingRec,
@@ -101,7 +101,10 @@ export function ProjectBrowser() {
   const newDrawing = async (spec: NewDrawingSpec) => {
     if (!projectId) return;
     let rec: DrawingRec;
-    if (spec.kind === 'blank') rec = await createDrawing(projectId, folderId, spec.name, (doc) => Drawing.create({ width: spec.width, height: spec.height, name: spec.name }, doc));
+    if (spec.kind === 'blank') rec = await createDrawing(projectId, folderId, spec.name, (doc) => Drawing.create({
+      width: spec.width, height: spec.height, name: spec.name,
+      iso: spec.isoTile ? defaultGuide(spec.width, spec.height, spec.isoTile) : undefined,
+    }, doc));
     else if (spec.kind === 'mc') rec = await createDrawing(projectId, folderId, spec.name, (doc) => createFromTemplate(templateById(spec.templateId)!, doc, spec.name));
     else {
       const src = await loadDrawingDoc(spec.drawingId);

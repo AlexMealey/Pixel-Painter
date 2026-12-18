@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  History, Change, Raster, uid, writePxp, resizeCanvas, writeRaster,
+  History, Change, IsoGuide, Raster, defaultGuide, uid, writePxp, resizeCanvas, writeRaster,
 } from '@pp/core';
 import { CanvasView } from './CanvasView';
 import { ToolEngine } from './engine';
@@ -205,6 +205,18 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     useEditor.getState().set({ selection: null });
   }, [drawing, engine, history, onCommit]);
 
+  /** Change the drawing's isometric grid. A view setting, so it isn't an undo step and keeps the selection. */
+  const setGuide = useCallback((g: IsoGuide) => {
+    if (engine.readOnly) return toast('You can view this drawing but not edit it');
+    drawing.change({ tool: 'isometric grid' }).setIso(g);
+  }, [drawing, engine]);
+  const iso = drawing.iso;
+  const isoOn = !!iso;
+  useEffect(() => {
+    const s = useEditor.getState();
+    if (!isoOn && s.tool === 'isobox') { engine.cancel(); s.set({ tool: 'pencil' }); }
+  }, [isoOn, engine]);
+
   // ---------------------------------------------------------------- file actions
   const save = useCallback(async (as: boolean) => {
     try {
@@ -278,6 +290,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     const st = useSettings.getState();
     if (a.startsWith('tool.')) {
       const tool = a.slice(5) as Tool;
+      if (tool === 'isobox' && !drawing.iso) return toast('Turn on the isometric grid first (View menu)');
       if (tool !== 'move') engine.commitFloating();
       s.set({ tool });
       return;
@@ -306,6 +319,10 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       case 'view.zoomOut': return view.current?.zoomBy(-1);
       case 'view.fit': return view.current?.fit();
       case 'view.grid': return st.set({ grid: !st.grid });
+      case 'view.iso': {
+        const g = drawing.isoGuide;
+        return setGuide(g ? { ...g, on: !g.on } : defaultGuide(drawing.width, drawing.height));
+      }
       case 'view.tile': return s.set({ tilePreview: !s.tilePreview });
       case 'view.symH': return s.set({ symH: !s.symH });
       case 'view.symV': return s.set({ symV: !s.symV });
@@ -330,7 +347,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       }
       case 'help.shortcuts': return setDialog({ kind: 'shortcuts' });
     }
-  }, [engine, save, openPxp, startImport, apply, drawing, frameOps]);
+  }, [engine, save, openPxp, startImport, apply, drawing, frameOps, setGuide]);
 
   // keyboard
   useEffect(() => {
@@ -434,6 +451,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       { label: 'Fit to screen', key: k('view.fit'), run: () => run('view.fit') },
       '-',
       { label: (grid ? '✓ ' : '') + 'Pixel grid', key: k('view.grid'), run: () => run('view.grid') },
+      { label: (isoOn ? '✓ ' : '') + 'Isometric grid', key: k('view.iso'), run: () => run('view.iso'), disabled: readOnly },
       { label: (tilePreview ? '✓ ' : '') + 'Tiled preview', key: k('view.tile'), run: () => run('view.tile') },
       { label: (onion ? '✓ ' : '') + 'Onion skin', key: k('view.onion'), run: () => run('view.onion') },
       { label: (labels ? '✓ ' : '') + 'UV guide labels', key: k('view.labels'), run: () => run('view.labels') },
@@ -465,9 +483,9 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
         <button title="Save to a file on this device (Ctrl+S)" onClick={() => run('file.save')}>Save</button>
         <button className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setDialog({ kind: 'settings' })}><Icon name="gear" /></button>
       </header>
-      <ToolOptions onTransform={(t) => engine.transform(t)} onDeselect={() => engine.deselect()} />
+      <ToolOptions onTransform={(t) => engine.transform(t)} onDeselect={() => engine.deselect()} isoTile={iso?.tile} />
       <div className="editor-body">
-        <Toolbar onBeforeToolChange={() => engine.commitFloating()} collab={synced} />
+        <Toolbar onBeforeToolChange={() => engine.commitFloating()} collab={synced} iso={isoOn} />
         <main className="editor-main">
           <CanvasView drawing={drawing} engine={engine} onReady={(api) => (view.current = api)} onHover={synced ? onHover : undefined}>
             <GuideLabels drawing={drawing} />
@@ -499,7 +517,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       {dialog?.kind === 'resize' && <ResizeDialog drawing={drawing} onApply={(l, fn) => { apply(l, fn); requestAnimationFrame(() => view.current?.fit()); }} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog drawing={drawing} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pack' && liveProject && <PackDialog project={liveProject} canEdit={!readOnly} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'settings' && <SettingsDialog onClose={() => setDialog(null)} current={{ drawing, readOnly, setGuide }} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'share' && liveProject && <ShareDialog project={liveProject} drawingId={rec.id} canEdit={!readOnly} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'timelapse' && <TimelapseDialog drawingId={rec.id} onClose={() => setDialog(null)} />}

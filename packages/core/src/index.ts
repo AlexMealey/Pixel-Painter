@@ -1,6 +1,7 @@
 export * from './color';
 export * from './raster';
 export * from './geometry';
+export * from './iso';
 export * from './doc';
 export * from './history';
 export * from './canvasOps';

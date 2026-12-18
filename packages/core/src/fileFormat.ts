@@ -4,6 +4,7 @@ import { encode, decode } from 'fast-png';
 import { Drawing, FrameInfo, LayerInfo, pxMapName } from './doc';
 import { Raster, composite } from './raster';
 import { scaleNearest } from './canvasOps';
+import { formatGuide, parseGuide } from './iso';
 
 export const PXP_VERSION = 1;
 
@@ -15,6 +16,8 @@ export interface PxpManifest {
   height: number;
   layers: LayerInfo[];
   frames: FrameInfo[];
+  /** Isometric grid in canvas coordinates (see iso.ts). */
+  iso?: string;
   /** Optional extras (palette hexes, MC mapping, ...) carried through untouched. */
   extra?: Record<string, unknown>;
 }
@@ -58,7 +61,7 @@ export function exportPng(d: Drawing, frameId: string, scale = 1): Uint8Array {
 export function writePxp(d: Drawing, extra?: Record<string, unknown>): Uint8Array {
   const manifest: PxpManifest = {
     format: 'pxp', version: PXP_VERSION, name: d.name, width: d.width, height: d.height,
-    layers: d.layers(), frames: d.frames(), extra,
+    layers: d.layers(), frames: d.frames(), iso: d.isoGuide ? formatGuide(d.isoGuide) : undefined, extra,
   };
   const files: Record<string, Uint8Array> = { 'manifest.json': strToU8(JSON.stringify(manifest, null, 2)) };
   for (const l of manifest.layers) for (const f of manifest.frames)
@@ -82,6 +85,7 @@ export function readPxp(bytes: Uint8Array, doc = new Y.Doc()): { drawing: Drawin
     d.meta.set('originY', 0);
     d.meta.set('name', manifest.name);
     d.meta.set('createdAt', Date.now());
+    if (parseGuide(manifest.iso)) d.meta.set('iso', manifest.iso);
     for (const { id, ...rest } of manifest.layers) d.writeObj('layers', id, rest);
     for (const { id, ...rest } of manifest.frames) d.writeObj('frames', id, rest);
     for (const l of manifest.layers) for (const f of manifest.frames) {

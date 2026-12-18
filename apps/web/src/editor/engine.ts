@@ -1,5 +1,5 @@
 import {
-  Drawing, Change, History, RGBA, Pt, Raster, line, constrainLine, shapeBox, rectPoints, ellipsePoints, isLCorner,
+  Drawing, Change, History, RGBA, Pt, Raster, line, constrainLine, constrainIso, isoCell, isoBox, shapeBox, rectPoints, ellipsePoints, isLCorner,
   brushOffsets, symmetryPoints, wrap, floodMask, ditherOn, gradientT, lerpColor, shade, polygonMask, rectMask,
   combineMasks, extract, flipH, flipV, rotate90, floatingMask, Floating, composite, encodePng, decodePng, maskBounds,
 } from '@pp/core';
@@ -109,7 +109,7 @@ export class ToolEngine {
         this.active = null;
         break;
       }
-      case 'line': case 'rect': case 'ellipse': case 'gradient':
+      case 'line': case 'rect': case 'ellipse': case 'gradient': case 'isobox':
         this.updateShapePreview(x, y, p);
         break;
       case 'select': case 'comment':
@@ -146,7 +146,7 @@ export class ToolEngine {
         for (const [lx, ly] of seg) this.plot(lx, ly);
         break;
       }
-      case 'line': case 'rect': case 'ellipse': case 'gradient':
+      case 'line': case 'rect': case 'ellipse': case 'gradient': case 'isobox':
         this.updateShapePreview(x, y, p);
         break;
       case 'select': case 'comment':
@@ -182,7 +182,7 @@ export class ToolEngine {
         this.lastPoint = a.last;
         this.finish(a.change!, a.tool, a.tool === 'pencil' || a.tool === 'dither' ? a.color : null);
         break;
-      case 'line': case 'rect': case 'ellipse': case 'gradient': {
+      case 'line': case 'rect': case 'ellipse': case 'gradient': case 'isobox': {
         const prev = this.preview;
         this.preview = null;
         if (prev && prev.size) {
@@ -313,16 +313,29 @@ export class ToolEngine {
     const d = this.drawing;
     const w = d.width, h = d.height;
     const [sx, sy] = a.start;
-    let pts: Pt[] = [];
+    const iso = d.iso;
+    let pts: (Pt | [number, number, RGBA])[] = [];
     const prev = new Map<number, RGBA>();
     if (a.tool === 'line') {
-      const [ex, ey] = p.shift ? constrainLine(sx, sy, x, y) : [x, y];
-      a.last = [ex, ey];
-      for (const [lx, ly] of line(sx, sy, ex, ey))
+      let from: Pt = a.start, to: Pt = [x, y];
+      if (p.shift && iso) ({ start: from, end: to } = constrainIso(sx, sy, x, y, iso));
+      else if (p.shift) to = constrainLine(sx, sy, x, y);
+      a.last = to;
+      for (const [lx, ly] of line(from[0], from[1], to[0], to[1]))
         for (const [ox, oy] of brushOffsets(s.brushSize, s.brushShape)) pts.push([lx + ox, ly + oy]);
     } else if (a.tool === 'rect' || a.tool === 'ellipse') {
       const box = shapeBox(sx, sy, x, y, p.shift, p.ctrl && p.shift);
       pts = a.tool === 'rect' ? rectPoints(box, s.filled) : ellipsePoints(box, s.filled);
+    } else if (a.tool === 'isobox') {
+      if (!iso) return;
+      // far outside the canvas the box would only get slower to build, not different
+      const bx = Math.max(-w, Math.min(2 * w, x)), by = Math.max(-h, Math.min(2 * h, y));
+      const faces = {
+        top: a.color, line: a.color,
+        left: shade(a.color, -0.12, s.shadeHueShift), right: shade(a.color, -0.24, s.shadeHueShift * 2),
+      };
+      pts = isoBox(isoCell(sx, sy, iso), isoCell(bx, by, iso), s.isoHeight ?? iso.tile / 2, s.filled, iso)
+        .map((q) => [q.x, q.y, faces[q.part]]);
     } else if (a.tool === 'gradient') {
       const p1: Pt = p.shift ? constrainLine(sx, sy, x, y) : [x, y];
       for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
@@ -333,13 +346,13 @@ export class ToolEngine {
       this.preview = prev;
       return;
     }
-    for (const [bx, by] of pts)
+    for (const [bx, by, col] of pts)
       for (const [cx, cy] of symmetryPoints(bx, by, { horizontal: s.symH, vertical: s.symV, width: w, height: h })) {
         const [px, py] = s.tileDraw ? wrap(cx, cy, w, h) : [cx, cy];
         if (px < 0 || py < 0 || px >= w || py >= h) continue;
         const i = py * w + px;
         if (s.selection && !s.selection[i]) continue;
-        prev.set(i, a.color);
+        prev.set(i, col ?? a.color);
       }
     this.preview = prev;
   }
@@ -359,7 +372,7 @@ export class ToolEngine {
   private finish(c: Change, tool: Tool | 'delete', usedColor: RGBA | null) {
     if (c.empty) return;
     this.history.push({ label: tool, time: Date.now(), info: c.info, ops: c.ops() });
-    if (usedColor !== null && PAINT_TOOLS.concat(['bucket', 'line', 'rect', 'ellipse', 'replace']).includes(tool as Tool))
+    if (usedColor !== null && PAINT_TOOLS.concat(['bucket', 'line', 'rect', 'ellipse', 'isobox', 'replace']).includes(tool as Tool))
       this.s.useColor(usedColor, useSettings.getState().recentMax);
     this.onCommit();
   }
