@@ -23,6 +23,8 @@ apps/server     Fastify + SQLite: auth, projects API, Yjs sync over WebSocket, e
 e2e/            Playwright tests: guest app on a static host, and the full app on the real server
 ```
 
+Deploying, updating and restoring, the checks to run, and known bugs: [docs/MAINTAINING.md](docs/MAINTAINING.md).
+
 ## Develop
 
 Requires Node 22+.
