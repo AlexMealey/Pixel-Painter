@@ -17,6 +17,8 @@ export interface Settings {
   touchGestures: boolean;
   grid: boolean;
   gridMinZoom: number;
+  /** Show only the part of the canvas a Minecraft model uses. */
+  outline: boolean;
   majorGrid: number;
   gridColor: string;
   checkerSize: number;
@@ -41,6 +43,7 @@ export const useSettings = create<Settings>()(
       touchGestures: true,
       grid: true,
       gridMinZoom: 8,
+      outline: true,
       majorGrid: 8,
       gridColor: '#ffffff22',
       checkerSize: 8,

@@ -8,7 +8,7 @@ import { IsoTileField } from '../components/IsoTileField';
 
 export type NewDrawingSpec =
   | { kind: 'blank'; name: string; width: number; height: number; isoTile?: number }
-  | { kind: 'mc'; name: string; templateId: string }
+  | { kind: 'mc'; name: string; templateId: string; /** Multiple of the normal size. */ scale: number }
   | { kind: 'copy'; name: string; drawingId: string };
 
 type Tab = 'blank' | 'mc' | 'mine';
@@ -22,6 +22,8 @@ export function NewDrawingDialog({ onCreate, onClose }: { onCreate: (spec: NewDr
   const [iso, setIso] = useState(false);
   const [isoTile, setIsoTile] = useState(32);
   const [mc, setMc] = useState(MC_TEMPLATES[0].id);
+  const [mcScale, setMcScale] = useState(1);
+  const mcTemplate = MC_TEMPLATES.find((t) => t.id === mc)!;
   const all = useLibrary((s) => s.drawings);
   const templates = useMemo(() => all.filter((d) => d.template), [all]);
   const projects = useLibrary((s) => s.projects);
@@ -32,7 +34,7 @@ export function NewDrawingDialog({ onCreate, onClose }: { onCreate: (spec: NewDr
   const nm = name.trim() || 'Untitled';
   const chosen = templates.find((t) => t.id === mine);
   const spec: NewDrawingSpec | null = tab === 'blank' ? { kind: 'blank', name: nm, width: w, height: h, isoTile: iso ? isoTile : undefined }
-    : tab === 'mc' ? { kind: 'mc', name: nm, templateId: mc }
+    : tab === 'mc' ? { kind: 'mc', name: nm, templateId: mc, scale: mcScale }
     : chosen ? { kind: 'copy', name: nm, drawingId: chosen.id } : null;
   const create = () => spec && onCreate(spec);
   const pickName = (n: string) => { if (name === 'Untitled' || name === lastAuto) { setName(n); setLastAuto(n); } };
@@ -74,14 +76,22 @@ export function NewDrawingDialog({ onCreate, onClose }: { onCreate: (spec: NewDr
             <div className="panel-sub">{g}</div>
             <div className="quick">
               {MC_TEMPLATES.filter((t) => t.group === g).map((t) => (
-                <button key={t.id} className={mc === t.id ? 'active' : ''} onClick={() => { setMc(t.id); pickName(t.name); }} title={t.hint}>
+                <button key={t.id} className={mc === t.id ? 'active' : ''} onClick={() => { setMc(t.id); if (!(t.scales ?? [1]).includes(mcScale)) setMcScale(1); pickName(t.name); }} title={t.hint}>
                   {t.name} <small>{t.width}×{t.height}</small>
                 </button>
               ))}
             </div>
           </div>
         ))}
-        <p className="muted small">{MC_TEMPLATES.find((t) => t.id === mc)?.hint} Skins and mobs come with a colour-coded UV guide layer (not exported) and a 3D preview.</p>
+        {mcTemplate.scales && <>
+          <div className="panel-sub">Resolution</div>
+          <div className="seg wrap" role="group" aria-label="Resolution">
+            {mcTemplate.scales.map((k) => (
+              <button key={k} className={mcScale === k ? 'active' : ''} aria-pressed={mcScale === k} onClick={() => setMcScale(k)}>{mcTemplate.width * k} × {mcTemplate.height * k}</button>
+            ))}
+          </div>
+        </>}
+        <p className="muted small">{mcTemplate.hint}{mcScale > 1 && ` ${mcTemplate.hdNote}`}{mcTemplate.model && ' It comes with a colour-coded UV guide layer (not exported) and a 3D preview.'}</p>
       </>}
 
       {tab === 'mine' && (templates.length ? (

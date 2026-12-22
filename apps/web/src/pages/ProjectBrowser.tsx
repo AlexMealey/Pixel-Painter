@@ -105,7 +105,7 @@ export function ProjectBrowser() {
       width: spec.width, height: spec.height, name: spec.name,
       iso: spec.isoTile ? defaultGuide(spec.width, spec.height, spec.isoTile) : undefined,
     }, doc));
-    else if (spec.kind === 'mc') rec = await createDrawing(projectId, folderId, spec.name, (doc) => createFromTemplate(templateById(spec.templateId)!, doc, spec.name));
+    else if (spec.kind === 'mc') rec = await createDrawing(projectId, folderId, spec.name, (doc) => createFromTemplate(templateById(spec.templateId)!, doc, spec.name, spec.scale));
     else {
       const src = await loadDrawingDoc(spec.drawingId);
       if (!src) return toast('That template isn’t on this device yet. Open it once while online.', 'error');

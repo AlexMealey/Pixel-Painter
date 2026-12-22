@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Drawing } from '@pp/core';
-import { MC_TEMPLATES, modelById, modelFaces, drawingTemplate, validPath, COMMON_PATHS } from '@pp/mc';
+import { MC_TEMPLATES, Outline, drawingModel, drawingTemplate, modelFaces, modelOutline, textureScale, validPath, COMMON_PATHS } from '@pp/mc';
 import { useEditor } from '../editor/state';
+import { useSettings } from '../store/settings';
 import { useLibrary, setProjectSettings, ProjectRec } from '../store/library';
 import { useStructure } from './LayersPanel';
 import { ModelPreview, subjectOf, useMcView } from './ModelView';
@@ -19,19 +20,40 @@ export function GuideLabels({ drawing }: { drawing: Drawing }) {
   useStructure(drawing);
   const labels = useMcView((s) => s.labels);
   const { zoom, panX, panY } = useView();
-  const model = modelById(drawingTemplate(drawing)?.model);
+  const model = drawingModel(drawing)?.model;
   const faces = useMemo(() => (model ? modelFaces(model) : []), [model]);
-  if (!model || !labels || zoom < 3) return null;
-  return (
-    <>
-      {faces.map((f) => (
+  // moving the view only moves the box around the labels
+  const boxes = useMemo(() => faces.map((f) => (
         <div key={f.label + f.x + f.y} className={'uv-face' + (f.box.overlay ? ' outer' : '')}
-          style={{ left: panX + f.x * zoom, top: panY + f.y * zoom, width: f.w * zoom, height: f.h * zoom }}>
+          style={{ left: f.x * zoom, top: f.y * zoom, width: f.w * zoom, height: f.h * zoom }}>
           {f.w * zoom >= 44 && f.h * zoom >= 14 && <span>{f.label}</span>}
         </div>
-      ))}
-    </>
-  );
+  )), [faces, zoom]);
+  if (!model || !labels || zoom < 3) return null;
+  return <div className="uv-faces" style={{ transform: `translate(${panX}px, ${panY}px)` }}>{boxes}</div>;
+}
+
+/** Painted pixels of the current frame that the outline hides. */
+function useHiddenPixels(drawing: Drawing, outline: Outline | null): number {
+  const frameId = useEditor((s) => s.frameId);
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!outline || !frameId) { setCount(0); return; }
+    let timer = 0;
+    const update = () => {
+      const hidden = new Set<number>();
+      if (outline.mask.length === drawing.width * drawing.height) for (const l of drawing.layers()) {
+        if (l.isReference) continue;
+        const r = drawing.readRaster(l.id, frameId);
+        for (let i = 0; i < r.data.length; i++) if (r.data[i] & 255 && !outline.mask[i]) hidden.add(i);
+      }
+      setCount(hidden.size);
+    };
+    update();
+    const off = drawing.onChange(() => { clearTimeout(timer); timer = window.setTimeout(update, 500); });
+    return () => { off(); clearTimeout(timer); };
+  }, [drawing, outline, frameId]);
+  return count;
 }
 
 /** Other drawings of the project for a block's top and bottom. */
@@ -64,7 +86,10 @@ export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPa
   useEffect(() => setValue(path), [path]);
   const valid = !value || validPath(value);
   const subject = subjectOf(drawing, path);
-  const models = MC_TEMPLATES.filter((t) => t.model && t.width === drawing.width && t.height === drawing.height);
+  const worn = drawingModel(drawing);
+  const outlineOn = useSettings((s) => s.outline);
+  const hiddenPixels = useHiddenPixels(drawing, worn?.fits && outlineOn ? modelOutline(worn.model) : null);
+  const models = MC_TEMPLATES.filter((t) => t.model && textureScale(t, drawing.width, drawing.height));
   // a template picked at another canvas size stays listed, so the menu shows what is in use
   if (template?.model && !models.includes(template)) models.push(template);
   const save = () => {
@@ -102,6 +127,8 @@ export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPa
             <button onClick={onOpen3d}><Icon name="cube" size={15} /> Open 3D view</button>
           </>}
           {subject === 'block' && project && <BlockSides projectId={project.id} drawingId={drawingId} />}
+          {worn?.fits && <label className="check small" title="The file keeps its full size"><input type="checkbox" checked={outlineOn} onChange={(e) => useSettings.getState().set({ outline: e.target.checked })} /> Show only the used areas</label>}
+          {hiddenPixels > 0 && <p className="muted small">{hiddenPixels} painted {hiddenPixels === 1 ? 'pixel' : 'pixels'} outside the used areas {hiddenPixels === 1 ? 'is' : 'are'} hidden.</p>}
           <div className="row small wrap">
             {subject !== 'block' && view === '2d' && <label className="check"><input type="checkbox" checked={outer} onChange={(e) => useMcView.setState({ outer: e.target.checked, ...(!e.target.checked && { paintOn: 'body' }) })} /> Outer layer</label>}
             {subject !== 'block' && <label className="check"><input type="checkbox" checked={labels} onChange={(e) => useMcView.setState({ labels: e.target.checked })} /> Face labels</label>}
@@ -109,7 +136,7 @@ export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPa
             {view === '2d' && <label className="check" title="Also paint the matching spot on the other side of the model"><input type="checkbox" checked={mirror} onChange={(e) => useMcView.setState({ mirror: e.target.checked })} /> Mirror on model</label>}
           </div>
         </>}
-        {!subject && <p className="muted small"><Icon name="cube" size={13} /> Choose a 3D model to see and paint this drawing on it. Skins need a 64 × 64 canvas, or 64 × 32 for capes and creepers.</p>}
+        {!subject && <p className="muted small"><Icon name="cube" size={13} /> Choose a 3D model to see and paint this drawing on it. Skins need a 64 × 64 canvas, capes and creepers 64 × 32, or a whole multiple of that.</p>}
       </>}
     </section>
   );

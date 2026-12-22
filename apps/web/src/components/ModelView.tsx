@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { create } from 'zustand';
 import { Drawing, Pt, Raster, flatten } from '@pp/core';
 import {
-  Camera, FaceArea, FaceName, Hit, McModel, Solid, blockSolid, cameraPerspective, cameraTransform, drawingTemplate, faceSize, modelById,
+  Camera, FaceArea, FaceName, Hit, McModel, Solid, blockSolid, cameraPerspective, cameraTransform, drawingModel, drawingTemplate, faceSize,
   modelParts, modelSolids, pickTexel,
 } from '@pp/mc';
 import { useEditor, useHover } from '../editor/state';
@@ -37,7 +37,7 @@ export type Subject = McModel | 'block';
 
 export function subjectOf(drawing: Drawing, texturePath: string): Subject | null {
   const t = drawingTemplate(drawing);
-  return modelById(t?.model) ?? (t?.block || texturePath.startsWith('block/') ? 'block' : null);
+  return drawingModel(drawing)?.model ?? (t?.block || texturePath.startsWith('block/') ? 'block' : null);
 }
 
 /** The current frame, kept up to date while painting. */
@@ -106,7 +106,8 @@ const Face = memo(function Face({ solid, face, k, source, faded, grid, outline }
   solid: Solid; face: FaceName; k: number; source: TextureSource; faded: boolean; grid: boolean; outline: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const { locked, ...own } = solid.faces[face]!;
+  const { locked, flipX, flipY, ...own } = solid.faces[face]!;
+  const flip = flipX || flipY ? { transform: `scale(${flipX ? -1 : 1}, ${flipY ? -1 : 1})` } : undefined;
   const { x: ax, y: ay, w: aw, h: ah } = locked ? { x: 0, y: 0, w: source.raster.width, h: source.raster.height } : own;
   useLayoutEffect(() => {
     const ctx = ref.current!.getContext('2d')!;
@@ -133,9 +134,9 @@ const Face = memo(function Face({ solid, face, k, source, faded, grid, outline }
         width: w, height: h, ['--cell-x' as string]: `${w / aw}px`, ['--cell-y' as string]: `${h / ah}px`,
         transform: `translate3d(${cx - w / 2}px, ${cy - h / 2}px, ${cz}px) ${ROT[face]} translateZ(${out}px)`,
       }}>
-      <canvas ref={ref} width={aw} height={ah} />
+      <canvas ref={ref} width={aw} height={ah} style={flip} />
       {outline && (
-        <svg viewBox={`0 0 ${aw} ${ah}`} preserveAspectRatio="none">
+        <svg viewBox={`0 0 ${aw} ${ah}`} preserveAspectRatio="none" style={flip}>
           <path d={outline} className="halo" /><path d={outline} />
         </svg>
       )}
@@ -225,7 +226,7 @@ export function ModelView({ drawing, engine, subject, onReady, onHover }: {
   now.current = {
     camera,
     targets: layered ? solids.filter((s) => !!s.box.overlay === (paintOn === 'outer')) : solids,
-    texel: subject === 'block' ? 16 / Math.max(drawing.width, drawing.height) : 1,
+    texel: subject === 'block' ? 16 / Math.max(drawing.width, drawing.height) : 1 / (subject.scale ?? 1),
   };
   const hoverCb = useRef(onHover);
   hoverCb.current = onHover;
@@ -372,7 +373,8 @@ export function ModelView({ drawing, engine, subject, onReady, onHover }: {
         const events = e.getCoalescedEvents?.() ?? [];
         for (const c of events.length ? events : [e]) follow(c);
       }
-      if (e.pointerType !== 'touch') setHover(pickAt(...centred(e)), e.altKey);
+      // with the Hand nothing is outlined, so there is nothing to look up
+      if (e.pointerType !== 'touch') setHover(useEditor.getState().tool === 'hand' && !e.altKey ? null : pickAt(...centred(e)), e.altKey);
     };
 
     const onUp = (e: PointerEvent) => {

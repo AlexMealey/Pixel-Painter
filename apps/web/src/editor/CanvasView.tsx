@@ -26,11 +26,15 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
   hoverCb.current = onHover;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const brushRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const wrapEl = wrapRef.current!;
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext('2d')!;
+    // the outline of the brush has its own layer, so moving the pointer doesn't redraw the drawing
+    const brushCanvas = brushRef.current!;
+    const bctx = brushCanvas.getContext('2d')!;
     const art = document.createElement('canvas');
     const actx = art.getContext('2d')!;
     const ed = () => useEditor.getState();
@@ -148,10 +152,11 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
     };
 
     // ---------------------------------------------------------------- selection outline
-    let selMask: Uint8Array | null = null;
-    let selPath: Path2D | null = null;
-    const selectionPath = (m: Uint8Array) => {
-      if (m === selMask && selPath) return selPath;
+    /** The edges of a mask; keeps the last few, as the selection and the outline are drawn every time. */
+    const edgePaths = new Map<Uint8Array, Path2D>();
+    const edgePath = (m: Uint8Array) => {
+      const known = edgePaths.get(m);
+      if (known) return known;
       const w = drawing.width, h = drawing.height;
       const p = new Path2D();
       const at = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x] === 1;
@@ -162,7 +167,8 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         if (!at(x - 1, y)) { p.moveTo(x, y); p.lineTo(x, y + 1); }
         if (!at(x + 1, y)) { p.moveTo(x + 1, y); p.lineTo(x + 1, y + 1); }
       }
-      selMask = m; selPath = p;
+      if (edgePaths.size > 3) edgePaths.delete(edgePaths.keys().next().value!);
+      edgePaths.set(m, p);
       return p;
     };
 
@@ -188,6 +194,60 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       isoKey = key; isoPath = p;
       return p;
     };
+
+    // ---------------------------------------------------------------- background
+    let checkerKey = '';
+    let checker: CanvasPattern | null = null;
+    const checkerboard = (a: string, b: string, size: number) => {
+      const key = [a, b, size].join();
+      if (key !== checkerKey) {
+        const tile = document.createElement('canvas');
+        tile.width = tile.height = size * 2;
+        const t = tile.getContext('2d')!;
+        t.fillStyle = a; t.fillRect(0, 0, size * 2, size * 2);
+        t.fillStyle = b; t.fillRect(0, 0, size, size); t.fillRect(size, size, size, size);
+        checker = ctx.createPattern(tile, 'repeat');
+        checkerKey = key;
+      }
+      return checker!;
+    };
+
+    // ---------------------------------------------------------------- brush outline
+    let brushDrawn: [number, number, number, number] | null = null;
+    /** Outline the pixels under the brush, here or (from the 3D view) wherever they are on the texture. */
+    const drawBrush = () => {
+      const dpr = window.devicePixelRatio || 1;
+      if (brushCanvas.width !== canvas.width || brushCanvas.height !== canvas.height) {
+        brushCanvas.width = canvas.width; brushCanvas.height = canvas.height;
+        brushDrawn = null;
+      }
+      bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (brushDrawn) bctx.clearRect(...brushDrawn);
+      brushDrawn = null;
+      const s = ed(), z = s.zoom, w = drawing.width, limit = engine.limit?.mask;
+      const pts: (readonly [number, number])[] = [];
+      if (hover && ['pencil', 'eraser', 'shade', 'dither'].includes(s.tool)) {
+        for (const [ox, oy] of brushOffsets(s.brushSize, s.brushShape)) {
+          const x = hover[0] + ox, y = hover[1] + oy;
+          if (!limit || (x >= 0 && x < w && limit[y * w + x])) pts.push([x, y]);
+        }
+      }
+      const onModel = useHover.getState();
+      if (onModel.from === 'model' && onModel.pts) pts.push(...onModel.pts);
+      // an empty layer over the drawing still costs time in every frame
+      brushCanvas.hidden = !pts.length;
+      if (!pts.length) return;
+      bctx.strokeStyle = '#ffffffc0';
+      bctx.lineWidth = 1;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of pts) {
+        bctx.strokeRect(s.panX + x * z + 0.5, s.panY + y * z + 0.5, z - 1, z - 1);
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+      brushDrawn = [s.panX + x0 * z - 1, s.panY + y0 * z - 1, (x1 - x0 + 1) * z + 3, (y1 - y0 + 1) * z + 3];
+    };
+    let brushRaf = 0;
+    const scheduleBrush = () => { if (!raf && !brushRaf) brushRaf = requestAnimationFrame(() => { brushRaf = 0; drawBrush(); }); };
 
     // ---------------------------------------------------------------- draw
     let hover: [number, number] | null = null;
@@ -216,50 +276,79 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       const w = drawing.width, h = drawing.height, z = s.zoom;
       const X = s.panX, Y_ = s.panY;
 
-      const tiles = s.tilePreview ? [-1, 0, 1] : [0];
-      for (const ty of tiles) for (const tx of tiles) {
-        const ax = X + tx * w * z, ay = Y_ + ty * h * z;
-        // checkerboard
+      const limit = engine.limit?.mask.length === w * h ? engine.limit : null;
+      const pattern = checkerboard(st.checkerA, st.checkerB, st.checkerSize);
+      const background = (ax: number, ay: number, x: number, y: number, bw: number, bh: number) => {
         ctx.save();
-        ctx.beginPath(); ctx.rect(ax, ay, w * z, h * z); ctx.clip();
-        ctx.fillStyle = st.checkerA; ctx.fillRect(ax, ay, w * z, h * z);
-        ctx.fillStyle = st.checkerB;
-        const cs = st.checkerSize;
-        for (let yy = 0; yy * cs < h * z; yy++) for (let xx = (yy & 1); xx * cs < w * z; xx += 2) ctx.fillRect(ax + xx * cs, ay + yy * cs, cs, cs);
+        ctx.translate(ax, ay);
+        ctx.fillStyle = pattern;
+        ctx.fillRect(x, y, bw, bh);
         ctx.restore();
-        ctx.globalAlpha = tx || ty ? 0.75 : 1;
-        ctx.drawImage(art, ax, ay, w * z, h * z);
-        ctx.globalAlpha = 1;
-      }
-      if (s.onion && drawing.frames().length > 1) {
-        if (onionDirty || onion.width !== w || onion.height !== h) buildOnion();
-        ctx.drawImage(onion, X, Y_, w * z, h * z);
+      };
+      const showOnion = s.onion && drawing.frames().length > 1;
+      if (showOnion && (onionDirty || onion.width !== w || onion.height !== h)) buildOnion();
+
+      // The used areas, or the whole canvas, as far as they are in view: [x0, y0, x1, y1] in pixels of the drawing.
+      // Drawing a few rectangles is much faster than clipping to their shape.
+      const vx0 = Math.floor(-X / z), vy0 = Math.floor(-Y_ / z), vx1 = Math.ceil((cw - X) / z), vy1 = Math.ceil((ch - Y_) / z);
+      const areas = (limit ? limit.rects : [[0, 0, w, h]])
+        .map(([x, y, rw, rh]) => [Math.max(x, vx0), Math.max(y, vy0), Math.min(x + rw, vx1), Math.min(y + rh, vy1)])
+        .filter(([x0, y0, x1, y1]) => x1 > x0 && y1 > y0);
+      if (limit) {
+        // whole screen pixels, so no seams show between the rectangles
+        const snap = (v: number) => Math.round(v * dpr) / dpr;
+        for (const [x0, y0, x1, y1] of areas) {
+          const l = snap(X + x0 * z), t = snap(Y_ + y0 * z), aw = snap(X + x1 * z) - l, ah = snap(Y_ + y1 * z) - t;
+          background(X, Y_, l - X, t - Y_, aw, ah);
+          ctx.drawImage(art, x0, y0, x1 - x0, y1 - y0, l, t, aw, ah);
+          if (showOnion) ctx.drawImage(onion, x0, y0, x1 - x0, y1 - y0, l, t, aw, ah);
+        }
+      } else {
+        const tiles = s.tilePreview ? [-1, 0, 1] : [0];
+        for (const ty of tiles) for (const tx of tiles) {
+          const ax = X + tx * w * z, ay = Y_ + ty * h * z;
+          background(ax, ay, 0, 0, w * z, h * z);
+          ctx.globalAlpha = tx || ty ? 0.75 : 1;
+          ctx.drawImage(art, ax, ay, w * z, h * z);
+          ctx.globalAlpha = 1;
+        }
+        if (showOnion) ctx.drawImage(onion, X, Y_, w * z, h * z);
       }
 
       // grid
-      if (st.grid && z >= st.gridMinZoom) {
+      const lines = (step: number, color: string) => {
         ctx.beginPath();
-        for (let x = 1; x < w; x++) { ctx.moveTo(X + x * z + 0.5, Y_); ctx.lineTo(X + x * z + 0.5, Y_ + h * z); }
-        for (let y = 1; y < h; y++) { ctx.moveTo(X, Y_ + y * z + 0.5); ctx.lineTo(X + w * z, Y_ + y * z + 0.5); }
-        ctx.strokeStyle = st.gridColor; ctx.lineWidth = 1; ctx.stroke();
-      }
+        for (const [x0, y0, x1, y1] of areas) {
+          const l = X + x0 * z, r = X + x1 * z, t = Y_ + y0 * z, b = Y_ + y1 * z;
+          for (let x = Math.max(1, Math.ceil(x0 / step)) * step; x < x1; x += step) { ctx.moveTo(X + x * z + 0.5, t); ctx.lineTo(X + x * z + 0.5, b); }
+          for (let y = Math.max(1, Math.ceil(y0 / step)) * step; y < y1; y += step) { ctx.moveTo(l, Y_ + y * z + 0.5); ctx.lineTo(r, Y_ + y * z + 0.5); }
+        }
+        ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
+      };
+      if (st.grid && z >= st.gridMinZoom) lines(1, st.gridColor);
       const iso = drawing.iso;
       if (iso) {
         // too dense to be useful when tiles are only a few screen pixels wide
         if (z >= 2 && iso.tile * z >= 24) {
           ctx.save();
+          if (limit) {
+            const area = new Path2D();
+            for (const [x0, y0, x1, y1] of areas) area.rect(X + x0 * z, Y_ + y0 * z, (x1 - x0) * z, (y1 - y0) * z);
+            ctx.clip(area);
+          }
           ctx.translate(X + 0.5, Y_ + 0.5); ctx.scale(z, z);
           ctx.lineWidth = 1 / z; ctx.strokeStyle = '#4dd2ff80';
           ctx.stroke(isoGridPath(iso));
           ctx.restore();
         }
-      } else if (st.majorGrid > 0 && z >= 3) {
-        ctx.beginPath();
-        for (let x = st.majorGrid; x < w; x += st.majorGrid) { ctx.moveTo(X + x * z + 0.5, Y_); ctx.lineTo(X + x * z + 0.5, Y_ + h * z); }
-        for (let y = st.majorGrid; y < h; y += st.majorGrid) { ctx.moveTo(X, Y_ + y * z + 0.5); ctx.lineTo(X + w * z, Y_ + y * z + 0.5); }
-        ctx.strokeStyle = '#ffffff40'; ctx.stroke();
-      }
-      ctx.strokeStyle = '#00000080'; ctx.strokeRect(X - 0.5, Y_ - 0.5, w * z + 1, h * z + 1);
+      } else if (st.majorGrid > 0 && z >= 3) lines(st.majorGrid, '#ffffff40');
+      if (limit) {
+        ctx.save();
+        ctx.translate(X, Y_); ctx.scale(z, z);
+        ctx.lineWidth = 1 / z; ctx.strokeStyle = '#ffffff50';
+        ctx.stroke(edgePath(limit.mask));
+        ctx.restore();
+      } else { ctx.strokeStyle = '#00000080'; ctx.strokeRect(X - 0.5, Y_ - 0.5, w * z + 1, h * z + 1); }
 
       // symmetry axes
       ctx.setLineDash([6, 4]);
@@ -277,7 +366,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         ctx.strokeStyle = '#fff'; ctx.lineDashOffset = (antsOffset + 4) / z; ctx.stroke(p);
         ctx.restore();
       };
-      if (s.selection && !s.floating) outline(selectionPath(s.selection));
+      if (s.selection && !s.floating) outline(edgePath(s.selection));
       if (s.floating) {
         const f = s.floating;
         const p = new Path2D(); p.rect(f.x, f.y, f.raster.width, f.raster.height);
@@ -295,20 +384,8 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       }
       ctx.setLineDash([]);
 
-      // brush cursor
-      if (hover && ['pencil', 'eraser', 'shade', 'dither'].includes(s.tool)) {
-        const [hx, hy] = hover;
-        ctx.strokeStyle = '#ffffffc0';
-        ctx.lineWidth = 1;
-        for (const [ox, oy] of brushOffsets(s.brushSize, s.brushShape))
-          ctx.strokeRect(X + (hx + ox) * z + 0.5, Y_ + (hy + oy) * z + 0.5, z - 1, z - 1);
-      }
-      const onModel = useHover.getState();
-      if (onModel.from === 'model' && onModel.pts) {
-        ctx.strokeStyle = '#ffffffc0';
-        ctx.lineWidth = 1;
-        for (const [hx, hy] of onModel.pts) ctx.strokeRect(X + hx * z + 0.5, Y_ + hy * z + 0.5, z - 1, z - 1);
-      }
+      wrapEl.classList.toggle('hand', s.tool === 'hand');
+      drawBrush();
       if (s.selection || s.floating || sp) {
         antsOffset = (antsOffset + 0.25) % 8;
         viewDirty = true;
@@ -330,9 +407,10 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
     };
     const fit = () => {
       const cw = wrapEl.clientWidth, ch = wrapEl.clientHeight;
-      const raw = Math.min(cw / drawing.width, ch / drawing.height) * 0.85;
+      const b = engine.limit?.bounds ?? { x: 0, y: 0, w: drawing.width, h: drawing.height };
+      const raw = Math.min(cw / b.w, ch / b.h) * 0.85;
       const zoom = [...ZOOM_STEPS].reverse().find((v) => v <= raw) ?? 1;
-      ed().set({ zoom, panX: Math.round((cw - drawing.width * zoom) / 2), panY: Math.round((ch - drawing.height * zoom) / 2) });
+      ed().set({ zoom, panX: Math.round((cw - b.w * zoom) / 2 - b.x * zoom), panY: Math.round((ch - b.h * zoom) / 2 - b.y * zoom) });
     };
     onReady?.({ fit, zoomBy: (d) => stepZoom(d) });
 
@@ -362,7 +440,16 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
     let gesture: { dist: number; cx: number; cy: number; zoom: number; panX: number; panY: number; start: number; moved: boolean } | null = null;
     let pendingTouch: { e: PointerEvent; timer: number } | null = null;
 
+    const startPan = (e: PointerEvent) => {
+      const s = ed();
+      pan = { id: e.pointerId, sx: e.clientX, sy: e.clientY, px: s.panX, py: s.panY };
+      wrapEl.classList.add('panning');
+    };
+    const stopPan = () => { pan = null; wrapEl.classList.remove('panning'); };
     const startStroke = (e: PointerEvent, button: number) => {
+      // Alt still picks a colour, and the ends and buttons of a pen keep their own jobs
+      const penButton = e.pointerType === 'pen' && useSettings.getState().tablet && button !== 0;
+      if (ed().tool === 'hand' && !e.altKey && !penButton) return startPan(e);
       drawingPointer = e.pointerId;
       engine.down(mkIn(e, button));
     };
@@ -378,6 +465,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         if (touches.size === 2 && st.touchGestures) {
           if (pendingTouch) { clearTimeout(pendingTouch.timer); pendingTouch = null; }
           if (drawingPointer !== null) { engine.cancel(); drawingPointer = null; }
+          stopPan();
           const [a, b] = [...touches.values()];
           const s = ed();
           gesture = { dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, zoom: s.zoom, panX: s.panX, panY: s.panY, start: performance.now(), moved: false };
@@ -391,12 +479,10 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       }
       const barrelPan = e.pointerType === 'pen' && st.tablet && e.button === 2 && st.barrel === 'pan';
       if (e.button === 1 || spaceDown || barrelPan) {
-        const s = ed();
-        pan = { id: e.pointerId, sx: e.clientX, sy: e.clientY, px: s.panX, py: s.panY };
-        wrapEl.classList.add('panning');
+        startPan(e);
         return;
       }
-      if (drawingPointer !== null) return;
+      if (drawingPointer !== null || pan) return;
       const button = e.pointerType === 'pen' && st.tablet && (e.button === 5 || (e.buttons & 32)) ? 5 : e.button === 2 ? 2 : 0;
       if (e.button !== 0 && e.button !== 2 && e.button !== 5) return;
       startStroke(e, button);
@@ -406,15 +492,15 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       if (e.pointerType === 'pen') lastPenTime = performance.now();
       const [ax, ay] = toArt(e);
       const hx = Math.floor(ax), hy = Math.floor(ay);
-      if (!hover || hover[0] !== hx || hover[1] !== hy) { hover = [hx, hy]; schedule(); hoverCb.current?.(hover); }
+      if (!hover || hover[0] !== hx || hover[1] !== hy) { hover = [hx, hy]; if (ed().tool !== 'hand') scheduleBrush(); hoverCb.current?.(hover); }
+      const t = touches.get(e.pointerId);
+      if (t) [t.x, t.y] = local(e);
       if (pan && e.pointerId === pan.id) {
         ed().set({ panX: pan.px + e.clientX - pan.sx, panY: pan.py + e.clientY - pan.sy });
         return;
       }
-      const t = touches.get(e.pointerId);
       if (t) {
-        const [lx, ly] = local(e);
-        t.x = lx; t.y = ly;
+        const { x: lx, y: ly } = t;
         if (gesture && touches.size >= 2) {
           const [a, b] = [...touches.values()];
           const dist = Math.hypot(a.x - b.x, a.y - b.y);
@@ -439,7 +525,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
     };
 
     const onUp = (e: PointerEvent) => {
-      if (pan && e.pointerId === pan.id) { pan = null; wrapEl.classList.remove('panning'); return; }
+      if (pan && e.pointerId === pan.id) { stopPan(); touches.delete(e.pointerId); return; }
       if (touches.has(e.pointerId)) {
         touches.delete(e.pointerId);
         if (pendingTouch && pendingTouch.e.pointerId === e.pointerId) {
@@ -480,7 +566,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
         if (spaceDown) e.preventDefault();
       }
     };
-    const onLeave = () => { hover = null; schedule(); hoverCb.current?.(null); };
+    const onLeave = () => { hover = null; scheduleBrush(); hoverCb.current?.(null); };
     const noMenu = (e: Event) => e.preventDefault();
 
     canvas.addEventListener('pointerdown', onDown);
@@ -496,7 +582,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
     ro.observe(wrapEl);
     const unsubEd = useEditor.subscribe(schedule);
     const unsubSt = useSettings.subscribe(schedule);
-    const unsubHover = useHover.subscribe(schedule);
+    const unsubHover = useHover.subscribe(scheduleBrush);
     schedule();
 
     return () => {
@@ -504,6 +590,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
       unsubEd(); unsubSt(); unsubHover();
       ro.disconnect();
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(brushRaf);
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
@@ -519,6 +606,7 @@ export function CanvasView({ drawing, engine, onReady, onHover, children }: Prop
   return (
     <div ref={wrapRef} className="canvas-wrap">
       <canvas ref={canvasRef} className="canvas" />
+      <canvas ref={brushRef} className="brush-outline" />
       {children && <div className="canvas-overlay">{children}</div>}
     </div>
   );

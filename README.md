@@ -165,6 +165,21 @@ Skins, mobs and blocks can be edited on the flat map or directly on the model; b
   hidden to reach the insides of arms and legs, and **Mirror on model** paints both sides at once, also from the map.
 - **3D model** in the Minecraft panel gives any drawing of the right size a model, for example an imported skin.
 
+## Resolutions, outline view and the Hand
+
+- **Hand** (H) is selected when a drawing opens: drag to move the canvas or turn the 3D model without painting. B picks the pencil.
+- **Resolution** in New drawing → Minecraft offers larger versions of each asset. The model, labels and mirroring follow, also
+  when an existing drawing is scaled with Canvas size → Scale artwork. The shape in the game doesn't change, only the detail.
+
+  | Asset | Sizes | In the game |
+  | --- | --- | --- |
+  | Capes, cape + elytra | 64×32 to 512×256 | above 64×32 a cape mod is needed |
+  | Skins | 64×64, 128×128 | 128×128 is for Bedrock; Java needs a mod |
+  | Blocks, items, creeper, paintings | 1× to 8× (creeper and paintings 4×) | through a resource pack |
+
+- **Show only the used areas** (Shift+O, on by default) hides the parts of the canvas that a skin, cape or mob doesn't use and
+  keeps every tool out of them. The file keeps its full size.
+
 ## What works in Phase 4
 
 - **Animation**: a timeline under the canvas with frame thumbnails; add, duplicate, reorder and delete

@@ -11,6 +11,7 @@ export async function startGuestDrawing(page: Page, size?: [number, number]) {
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page).toHaveURL(/\/app\/d\//);
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   await page.waitForTimeout(100);
 }
 

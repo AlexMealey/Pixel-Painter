@@ -66,6 +66,7 @@ export async function newDrawing(page: Page, name = 'sprite', size = 8) {
 
 export async function waitForEditor(page: Page) {
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId && document.querySelector('canvas.canvas'));
+  await page.keyboard.press('b'); // drawings open with the Hand
   await page.waitForTimeout(150);
 }
 

@@ -21,6 +21,7 @@ test('pack settings sync, and another device builds the pack without opening the
   await a.page.getByRole('button', { name: /^Block 16×16/ }).click();
   await a.page.getByRole('button', { name: 'Create', exact: true }).click();
   await a.page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await a.page.keyboard.press('b'); // drawings open with the Hand
   await setColor(a.page, 'primary', RED);
   await click(a.page, 3, 4);
   await a.page.getByLabel('Texture path in the resource pack').fill('block/redstone_block');

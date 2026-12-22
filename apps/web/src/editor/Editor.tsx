@@ -27,7 +27,7 @@ import { PackDialog } from '../dialogs/PackDialog';
 import { Timeline, frameActions, usePlayback } from '../components/Timeline';
 import { MinecraftPanel, GuideLabels } from '../components/Minecraft';
 import { EditorView, FRESH_VIEW, ModelView, subjectOf, useMcView } from '../components/ModelView';
-import { mirrorTexel } from '@pp/mc';
+import { drawingModel, mirrorTexel, modelOutline } from '@pp/mc';
 import { ReferencePanel } from '../components/ReferencePanel';
 import { HistoryDialog } from '../dialogs/HistoryDialog';
 import { ShareDialog } from '../dialogs/ShareDialog';
@@ -182,7 +182,8 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     return useEditor.subscribe((s, prev) => { if (s.tool !== prev.tool || s.primary !== prev.primary) push(); });
   }, [provider]);
   const onMapHover = useCallback((p: [number, number] | null) => {
-    useHover.setState({ from: 'map', pts: p && useMcView.getState().view === 'split' ? engine.footprint(...p) : null });
+    const pts = p && useMcView.getState().view === 'split' && useEditor.getState().tool !== 'hand' ? engine.footprint(...p) : null;
+    if (pts || useHover.getState().pts) useHover.setState({ from: 'map', pts });
     sendCursor(p);
   }, [engine, sendCursor]);
   // handle for end-to-end tests and debugging from the console
@@ -195,7 +196,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     const layers = drawing.layers();
     s.set({
       layerId: layers[layers.length - 1]?.id ?? '', frameId: drawing.frames()[0]?.id ?? '',
-      selection: null, floating: null,
+      selection: null, floating: null, tool: 'hand',
     });
     useMcView.setState(FRESH_VIEW);
     requestAnimationFrame(() => mapView.current?.fit());
@@ -274,6 +275,16 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       return twins.get(k)!;
     };
   }, [engine, drawing, mirror, subject]);
+  // show and edit only the areas the model uses
+  const outlineOn = useSettings((s) => s.outline);
+  const worn = drawingModel(drawing);
+  const outline = worn?.fits && outlineOn ? modelOutline(worn.model) : null;
+  useEffect(() => {
+    if (engine.limit === outline) return;
+    engine.setLimit(outline);
+    const raf = requestAnimationFrame(() => mapView.current?.fit());
+    return () => cancelAnimationFrame(raf);
+  }, [engine, outline]);
   /** Choose the 3D model. Like the isometric grid it is a setting, not an undo step. */
   const setModel = useCallback((template: string) => {
     if (engine.readOnly) return toast('You can view this drawing but not edit it');
@@ -354,7 +365,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
     if (a.startsWith('tool.')) {
       const tool = a.slice(5) as Tool;
       if (tool === 'isobox' && !drawing.iso) return toast('Turn on the isometric grid first (View menu)');
-      if (tool !== 'move') engine.commitFloating();
+      if (tool !== 'move' && tool !== 'hand') engine.commitFloating();
       s.set({ tool });
       return;
     }
@@ -404,6 +415,9 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       case 'frame.new': return frameOps.add(false);
       case 'frame.duplicate': return frameOps.add(true);
       case 'view.onion': return s.set({ onion: !s.onion });
+      case 'view.outline':
+        if (!drawingModel(drawing)?.fits) return toast('This drawing uses its whole canvas. The outline is for skins, capes and mobs.');
+        return st.set({ outline: !st.outline });
       case 'view.labels': return useMcView.setState((v) => ({ labels: !v.labels }));
       case 'canvas.resize': return setDialog({ kind: 'resize' });
       case 'layer.new': {
@@ -529,6 +543,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       ] : []),
       { label: (onion ? '✓ ' : '') + 'Onion skin', key: k('view.onion'), run: () => run('view.onion') },
       { label: (labels ? '✓ ' : '') + 'UV guide labels', key: k('view.labels'), run: () => run('view.labels') },
+      ...(worn?.fits ? [{ label: (outlineOn ? '✓ ' : '') + 'Only the used areas', key: k('view.outline'), run: () => run('view.outline') }] : []),
       ...(synced ? [{ label: (heatmap ? '✓ ' : '') + 'Edit heatmap', run: () => useCollabView.setState({ heatmap: !heatmap }) }] : []),
     ] },
     { label: 'Help', items: [
@@ -600,7 +615,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
           <div className="status-bar">
             <span>{TOOL_INFO[tool].label}</span>
             {view !== '3d' && <span>{zoom % 1 ? zoom.toFixed(1) : zoom}×</span>}
-            <span className="muted">{view === '3d' ? 'Drag beside the model to turn it, with Shift to move it' : 'Middle-drag or Space+drag to pan'} · wheel to zoom · Alt+click picks colour · ? for shortcuts</span>
+            <span className="muted">{tool === 'hand' ? `Drag to ${view === '3d' ? 'turn the model, with Shift to move it' : 'move'} · ${k('tool.pencil') ?? 'toolbar'} for the pencil` : view === '3d' ? 'Drag beside the model to turn it, with Shift to move it' : 'Middle-drag or Space+drag to pan'} · wheel to zoom · Alt+click picks colour · ? for shortcuts</span>
           </div>
         </main>
         {!full && <aside className="sidebar">

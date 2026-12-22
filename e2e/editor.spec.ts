@@ -25,6 +25,7 @@ test('pencil, undo/redo, and history survives reload', async ({ page }) => {
   await page.waitForTimeout(700); // history save is debounced
   await page.reload();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   expect(await pixel(page, 5, 0)).toBe(BLACK);
   await page.waitForFunction(() => (window as any).__pp.history.canUndo);
   await page.keyboard.press('Control+z');
@@ -160,6 +161,7 @@ test('works offline after the first visit (service worker)', async ({ page, cont
   await page.getByRole('button', { name: '+ New drawing' }).click();
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   await click(page, 2, 2);
   expect(await pixel(page, 2, 2)).toBe(BLACK);
   await context.setOffline(false);

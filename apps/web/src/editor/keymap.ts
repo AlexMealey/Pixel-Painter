@@ -1,5 +1,6 @@
 /** Every keyboard-bindable action. Mouse/pen gestures are listed separately (see GESTURES). */
 export const ACTIONS = {
+  'tool.hand': 'Hand (move the view)',
   'tool.pencil': 'Pencil',
   'tool.eraser': 'Eraser',
   'tool.bucket': 'Bucket fill',
@@ -58,6 +59,7 @@ export const ACTIONS = {
   'frame.duplicate': 'Duplicate frame',
   'view.onion': 'Toggle onion skin',
   'view.labels': 'Toggle UV guide labels',
+  'view.outline': 'Show only the areas a Minecraft model uses',
   'help.shortcuts': 'Keyboard shortcuts',
 } as const;
 
@@ -65,6 +67,7 @@ export type Action = keyof typeof ACTIONS;
 
 /** Key combos look like "Ctrl+Shift+Z" (Ctrl also matches Cmd on macOS). */
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
+  'tool.hand': ['H'],
   'tool.pencil': ['B'],
   'tool.eraser': ['E'],
   'tool.bucket': ['G'],
@@ -123,11 +126,13 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   'frame.duplicate': ['Alt+D'],
   'view.onion': ['O'],
   'view.labels': ['Shift+L'],
+  'view.outline': ['Shift+O'],
   'help.shortcuts': ['?', 'F1'],
 };
 
 /** Pointer gestures (documented in the cheat sheet; modifier behaviour is fixed). */
 export const GESTURES: [string, string][] = [
+  ['Drag with the Hand tool', 'Move the canvas, or turn the 3D model'],
   ['Middle-drag / Space+drag', 'Pan'],
   ['Wheel', 'Zoom at cursor'],
   ['Shift+wheel / Ctrl+wheel', 'Scroll sideways / zoom'],

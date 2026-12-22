@@ -161,8 +161,9 @@ details.more summary { list-style: none; cursor: pointer; padding: 5px 10px; bor
 .tool.active { background: var(--accent); }
 .editor-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .canvas-wrap { flex: 1; position: relative; overflow: hidden; background: var(--canvas-bg); cursor: crosshair; touch-action: none; }
-.canvas-wrap.pan-ready { cursor: grab; }
+.canvas-wrap.pan-ready, .canvas-wrap.hand { cursor: grab; }
 .canvas-wrap.panning { cursor: grabbing; }
+.brush-outline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .status-bar { display: flex; gap: 16px; padding: 3px 12px; font-size: 12px; background: var(--bg-2); border-top: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
 .sidebar { width: 290px; overflow-y: auto; border-left: 1px solid var(--border); background: var(--bg-2); }
@@ -382,6 +383,7 @@ i.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
 .template { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; text-align: center; }
 .template img, .template .thumb-empty { width: 64px; height: 64px; object-fit: contain; }
 .template.active { border-color: var(--accent); }
+.uv-faces { position: absolute; left: 0; top: 0; pointer-events: none; }
 .uv-face { position: absolute; box-sizing: border-box; border: 1px dashed #ffffff70; }
 .uv-face.outer { border-color: #ffd54a70; }
 .uv-face span { position: absolute; left: 2px; top: 1px; font-size: 10px; line-height: 1.2; padding: 0 3px; border-radius: 3px; background: #000000a0; color: #fff; white-space: nowrap; max-width: calc(100% - 4px); overflow: hidden; text-overflow: ellipsis; }

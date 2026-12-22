@@ -5,7 +5,7 @@ import { Action } from '../editor/keymap';
 import { Icon } from './Icon';
 
 const GROUPS: Tool[][] = [
-  ['pencil', 'eraser', 'bucket', 'picker'],
+  ['hand', 'pencil', 'eraser', 'bucket', 'picker'],
   ['line', 'rect', 'ellipse', 'gradient', 'isobox'],
   ['shade', 'dither', 'replace'],
   ['select', 'lasso', 'wand', 'move'],
@@ -23,7 +23,7 @@ export function Toolbar({ onBeforeToolChange, collab = false, iso = false, model
         <div key={i} className="tool-group">
           {g.filter((t) => t !== 'isobox' || iso).map((t) => {
             const info = TOOL_INFO[t];
-            const mapOnly = modelOnly && !MODEL_TOOLS.includes(t);
+            const mapOnly = modelOnly && t !== 'hand' && !MODEL_TOOLS.includes(t);
             const keys = bindings[info.action as Action]?.join(', ');
             return (
               <button
@@ -31,7 +31,7 @@ export function Toolbar({ onBeforeToolChange, collab = false, iso = false, model
                 className={'tool' + (tool === t ? ' active' : '') + (mapOnly ? ' map-only' : '')}
                 title={`${info.label}${keys ? ` (${keys})` : ''}${mapOnly ? ': works on the 2D map' : ''}`}
                 aria-pressed={tool === t}
-                onClick={() => { if (t !== 'move') onBeforeToolChange(); set({ tool: t }); }}
+                onClick={() => { if (t !== 'move' && t !== 'hand') onBeforeToolChange(); set({ tool: t }); }}
               >
                 <Icon name={info.icon} size={20} />
               </button>
