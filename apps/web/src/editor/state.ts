@@ -4,10 +4,11 @@ import { RGBA, rgba, pushRecent, BrushShape, Floating, Pt } from '@pp/core';
 import type { IconName } from '../components/Icon';
 
 export type Tool =
-  | 'pencil' | 'eraser' | 'bucket' | 'line' | 'rect' | 'ellipse' | 'select' | 'lasso' | 'wand'
+  | 'hand' | 'pencil' | 'eraser' | 'bucket' | 'line' | 'rect' | 'ellipse' | 'select' | 'lasso' | 'wand'
   | 'move' | 'picker' | 'shade' | 'dither' | 'gradient' | 'replace' | 'isobox' | 'comment';
 
 export const TOOL_INFO: Record<Tool, { label: string; icon: IconName; action: string }> = {
+  hand: { label: 'Hand', icon: 'hand', action: 'tool.hand' },
   pencil: { label: 'Pencil', icon: 'pencil', action: 'tool.pencil' },
   eraser: { label: 'Eraser', icon: 'eraser', action: 'tool.eraser' },
   bucket: { label: 'Bucket', icon: 'bucket', action: 'tool.bucket' },
@@ -73,7 +74,7 @@ export interface EditorState {
 export const useEditor = create<EditorState>()(
   persist(
     (set) => ({
-      tool: 'pencil',
+      tool: 'hand',
       primary: rgba(20, 21, 27),
       secondary: rgba(255, 255, 255),
       recent: [],
@@ -112,8 +113,8 @@ export const useEditor = create<EditorState>()(
     {
       name: 'pp-editor',
       partialize: (s) => {
-        const { zoom, panX, panY, layerId, frameId, selection, floating, tick, set, setColor, useColor, swap, redraw, ...rest } = s;
-        void zoom; void panX; void panY; void layerId; void frameId; void selection; void floating; void tick;
+        const { tool, zoom, panX, panY, layerId, frameId, selection, floating, tick, set, setColor, useColor, swap, redraw, ...rest } = s;
+        void tool; void zoom; void panX; void panY; void layerId; void frameId; void selection; void floating; void tick;
         void set; void setColor; void useColor; void swap; void redraw;
         return rest;
       },

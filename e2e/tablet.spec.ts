@@ -26,6 +26,7 @@ test('pen eraser end erases, pressure scales brush size, palm touches are ignore
   await enableTablet(page, { pressure: 'size' });
   await page.reload();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   await page.evaluate(() => (window as any).__pp.editor.getState().set({ brushSize: 4 }));
 
   // light pressure -> 1px, full pressure -> 4px brush

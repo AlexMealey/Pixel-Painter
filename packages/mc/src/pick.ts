@@ -1,4 +1,4 @@
-import { Box, FACES, FaceName, McModel, boxFaces } from './models';
+import { Box, FACES, FaceName, McModel, boxFaces, oppositeSide } from './models';
 
 /**
  * The 3D view's camera and the maths to find which texture pixel is under the pointer. The view is
@@ -27,8 +27,8 @@ export interface Solid {
   box: Box;
   /** How much bigger than the box each side is drawn (outer layer). */
   inflate: number;
-  /** `locked` faces show another texture and can't be painted. */
-  faces: Partial<Record<FaceName, FaceArea & { locked?: boolean }>>;
+  /** `locked` faces show another texture and can't be painted; flipped ones show their area mirrored. */
+  faces: Partial<Record<FaceName, FaceArea & { locked?: boolean; flipX?: boolean; flipY?: boolean }>>;
 }
 
 export interface Hit { solid: Solid; face: FaceName; area: FaceArea; locked: boolean; /** Texture pixel. */ x: number; y: number }
@@ -69,10 +69,10 @@ export function pickTexel(solids: Solid[], cam: Camera, sx: number, sy: number):
     const [px, py, pz] = [0, 1, 2].map((i) => (eye[i] + dir[i] * enter - lo[i]) / size[i]);
     const u = face === 'back' ? 1 - px : face === 'right' ? pz : face === 'left' ? 1 - pz : px;
     const v = face === 'top' ? pz : face === 'bottom' ? 1 - pz : py;
-    const cell = (t: number, n: number) => Math.max(0, Math.min(n - 1, Math.floor(t * n)));
+    const cell = (t: number, n: number, flip?: boolean) => Math.max(0, Math.min(n - 1, Math.floor((flip ? 1 - t : t) * n)));
     hit = {
       solid, face, area: { x: area.x, y: area.y, w: area.w, h: area.h }, locked: !!area.locked,
-      x: area.x + cell(u, area.w), y: area.y + cell(v, area.h),
+      x: area.x + cell(u, area.w, area.flipX), y: area.y + cell(v, area.h, area.flipY),
     };
   }
   return hit;
@@ -95,7 +95,7 @@ export function modelSolids(m: McModel, { outer, hidden = [] }: SolidOptions): S
   return m.boxes.filter((b) => (outer || !b.overlay) && !hidden.includes(partOf(b))).map((b) => ({
     box: { ...b, pos: [b.pos[0], b.pos[1] - (top + bottom) / 2, b.pos[2]] },
     inflate: b.inflate ?? 0,
-    faces: Object.fromEntries(boxFaces(b).map((f) => [f.face, { x: f.x, y: f.y, w: f.w, h: f.h }])),
+    faces: Object.fromEntries(boxFaces(b, m.scale).map((f) => [f.face, { x: f.x, y: f.y, w: f.w, h: f.h, flipX: f.flipX, flipY: f.flipY }])),
   }));
 }
 
@@ -116,14 +116,15 @@ export const modelParts = (m: McModel) => [...new Set(m.boxes.map(partOf))];
  * to the other. Null where the texture isn't used or the model has no matching part.
  */
 export function mirrorTexel(m: McModel, x: number, y: number): [number, number] | null {
-  for (const b of m.boxes) for (const f of boxFaces(b)) {
+  for (const b of m.boxes) for (const f of boxFaces(b, m.scale)) {
     if (x < f.x || y < f.y || x >= f.x + f.w || y >= f.y + f.h) continue;
     const twin = m.boxes.find((o) => !o.overlay === !b.overlay && o.pos[0] === -(b.pos[0] + b.size[0]) &&
       o.pos[1] === b.pos[1] && o.pos[2] === b.pos[2] && o.size.every((v, i) => v === b.size[i]));
     if (!twin) return null;
-    const face = f.face === 'left' ? 'right' : f.face === 'right' ? 'left' : f.face;
-    const t = boxFaces(twin).find((o) => o.face === face)!;
-    return [t.x + f.w - 1 - (x - f.x), t.y + (y - f.y)];
+    const t = boxFaces(twin, m.scale).find((o) => o.face === oppositeSide(f.face))!;
+    // two parts may share one picture, one of them flipped: then the mirrored spot is the same pixel
+    const dx = !f.flipX === !t.flipX ? f.w - 1 - (x - f.x) : x - f.x;
+    return [t.x + dx, t.y + (y - f.y)];
   }
   return null;
 }

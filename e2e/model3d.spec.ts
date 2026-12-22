@@ -18,6 +18,7 @@ async function newSkin(page: Page) {
   await page.getByRole('button', { name: /Player skin \(classic\)/ }).click();
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   await setColor(page, 'primary', RED);
 }
 

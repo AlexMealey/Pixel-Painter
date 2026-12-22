@@ -153,6 +153,7 @@ test('Minecraft skin: UV guide, labels, 3D preview, texture path and a resource 
   await expect(page.getByLabel('Name')).toHaveValue('Player skin (classic)');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   const st = await state(page);
   expect([st.layers, st.guide]).toEqual([['UV guide', 'Texture'], 'skin-classic']);
 
@@ -214,6 +215,7 @@ test('import an animated texture from a pack, preview a block in 3D, and reuse a
 
   await page.locator('.card', { hasText: 'magma' }).locator('.card-main').click();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   const st = await state(page);
   expect(st.frames.map((f: any) => f.duration)).toEqual([200, 200, 200]);
   expect(await pixelIn(page, 2, 0, 0)).toBe(rgba(0, 255, 0));
@@ -230,6 +232,7 @@ test('import an animated texture from a pack, preview a block in 3D, and reuse a
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page.getByRole('button', { name: 'cracked stone', exact: true })).toBeVisible();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   expect(await pixelIn(page, 0, 5, 5)).toBe(rgba(120, 120, 120));
 });
 

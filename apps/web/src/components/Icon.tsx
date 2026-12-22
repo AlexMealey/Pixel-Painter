@@ -58,6 +58,7 @@ const P = {
   nextFrame: <><path d="M18 5v14" /><path d="M6 5l9 7-9 7z" /></>,
   onion: <><circle cx="9" cy="12" r="6" strokeOpacity=".45" /><circle cx="15" cy="12" r="6" /></>,
   cube: <><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5l8 4.5 8-4.5M12 12v9" /></>,
+  hand: <path d="M8 12V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v6M17 12V9a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-7 7h-1a7 7 0 0 1-5.6-2.8L3.5 14.3a1.6 1.6 0 0 1 2.5-2L8 14.5" />,
   expand: <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />,
   isobox: <><path d="M12 7l9 4.5-9 4.5-9-4.5z" /><path d="M3 11.5v4L12 20l9-4.5v-4M12 16v4" /></>,
   image: <><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><circle cx="9" cy="10" r="1.8" /><path d="M20.5 16l-5-5-9 8.5" /></>,

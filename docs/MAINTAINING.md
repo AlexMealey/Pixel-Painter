@@ -222,6 +222,9 @@ features:
 - [ ] **Touch** (Settings → Touch gestures): a two-finger pan, a pinch zoom, and a two-finger tap to undo.
 - [ ] **3D painting** (a skin, key 3): paint, turn and zoom with a mouse in Firefox and Safari, with a finger, and with a
       pen. The outlined pixel must be the one under the pointer. Also try full screen on a phone or tablet.
+- [ ] **HD textures in the game:** load a cape + elytra file and check that the wings' outside and inside aren't swapped (their
+      layout comes from cape-editor sites, not from Mojang), and a 128×64 creeper in a resource pack.
+- [ ] **Hand and outline:** on a tablet, drag with one finger, pinch with two, then paint a cape with the outline on.
 - [ ] **Minecraft:**
   - Build a resource pack and load it in the game.
   - Check a block, a skin and an animated texture.

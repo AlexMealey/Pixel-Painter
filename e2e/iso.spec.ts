@@ -12,6 +12,7 @@ async function startIso(page: Page) {
   await page.getByRole('button', { name: '16 × 8', exact: true }).click();
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   await page.waitForTimeout(100);
   await setColor(page, 'primary', RED);
 }
@@ -41,6 +42,7 @@ test('a new isometric drawing: snapped line, box in one undo step, kept on reloa
   await page.waitForTimeout(300);
   await page.reload();
   await page.waitForFunction(() => (window as any).__pp?.editor.getState().layerId);
+  await page.keyboard.press('b'); // drawings open with the Hand
   expect(await guide(page)).toBe('iso:16:31:0');
 });
 

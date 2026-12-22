@@ -3,7 +3,7 @@ import {
   brushOffsets, symmetryPoints, wrap, floodMask, ditherOn, gradientT, lerpColor, shade, polygonMask, rectMask,
   combineMasks, extract, flipH, flipV, rotate90, floatingMask, Floating, composite, encodePng, decodePng, maskBounds,
 } from '@pp/core';
-import type { FaceArea } from '@pp/mc';
+import type { FaceArea, Outline } from '@pp/mc';
 import { useEditor, Tool, toast } from './state';
 import { useSettings } from '../store/settings';
 
@@ -67,6 +67,35 @@ export class ToolEngine {
   /** Mirror painting on the 3D model: the matching texture pixel on the other side, if any. */
   modelMirror: ((x: number, y: number) => Pt | null) | null = null;
 
+  /** Only this part of the canvas is shown and can be edited (the outline of a Minecraft model). */
+  limit: Outline | null = null;
+
+  /** Show and edit only part of the canvas, or all of it. */
+  setLimit(limit: Outline | null) {
+    if (limit === this.limit) return;
+    this.cancel();
+    this.commitFloating();
+    this.limit = limit;
+    if (this.s.selection) this.setSelection(this.s.selection);
+    this.s.redraw();
+  }
+
+  /** The limit as a mask; null while the canvas has another size (it is about to be replaced). */
+  private get limitMask(): Uint8Array | null {
+    const m = this.limit?.mask;
+    return m && m.length === this.drawing.width * this.drawing.height ? m : null;
+  }
+
+  private allowed: { selection: Uint8Array | null; limit: Uint8Array | null; mask: Uint8Array | null } = { selection: null, limit: null, mask: null };
+  /** Pixels that may change: the selection, inside the limit. Null when that is all of them. */
+  private get editable(): Uint8Array | null {
+    const selection = this.s.selection, limit = this.limitMask, a = this.allowed;
+    if (a.selection !== selection || a.limit !== limit) {
+      this.allowed = { selection, limit, mask: selection && limit ? selection.map((v, i) => v & limit[i]) : selection ?? limit };
+    }
+    return this.allowed.mask;
+  }
+
   private blocked(): boolean {
     if (this.readOnly) toast('You can view this drawing but not edit it');
     return this.readOnly;
@@ -88,6 +117,7 @@ export class ToolEngine {
     }
     if (p.alt && tool !== 'move') tool = 'picker';
     const x = Math.floor(p.x), y = Math.floor(p.y);
+    if (tool === 'hand') return; // the views move themselves
     const mode: Mode = p.shift ? 'add' : p.ctrl ? 'subtract' : 'replace';
 
     if (tool === 'picker') return this.pick(x, y, button === 2 ? 'secondary' : 'primary');
@@ -134,7 +164,7 @@ export class ToolEngine {
         break;
       case 'wand': {
         const r = this.drawing.readRaster(this.s.layerId, this.s.frameId);
-        const m = floodMask(r, x, y, this.s.tolerance, this.s.contiguous);
+        const m = floodMask(r, x, y, this.s.tolerance, this.s.contiguous, this.limitMask);
         this.setSelection(combineMasks(this.s.selection, m, mode));
         this.active = null;
         break;
@@ -281,7 +311,8 @@ export class ToolEngine {
   footprint(x: number, y: number, face?: FaceArea): Pt[] {
     const size = PAINT_TOOLS.includes(this.s.tool) ? this.s.brushSize : 1;
     const pts = this.s.tool === 'picker' ? [[x, y] as Pt] : this.covered(x, y, size, face);
-    return pts.filter(([px, py]) => px >= 0 && py >= 0 && px < this.drawing.width && py < this.drawing.height);
+    const { width: w, height: h } = this.drawing, limit = this.limitMask;
+    return pts.filter(([px, py]) => px >= 0 && py >= 0 && px < w && py < h && (!limit || limit[py * w + px]));
   }
 
   /** Paint the brush at (x, y), applying size, pressure, symmetry, tiling and the selection mask. */
@@ -299,12 +330,13 @@ export class ToolEngine {
     }
     const targets = this.covered(x, y, size, a.face);
     const c = a.change!;
+    const mask = this.editable;
     const { layerId, frameId } = s;
     c.run(() => {
       for (const [px, py] of targets) {
         if (px < 0 || py < 0 || px >= w || py >= h) continue;
         const i = py * w + px;
-        if (s.selection && !s.selection[i]) continue;
+        if (mask && !mask[i]) continue;
         if (!a.original.has(i)) a.original.set(i, d.getPixel(layerId, frameId, px, py));
         let col = a.color;
         if (a.tool === 'shade') {
@@ -342,12 +374,14 @@ export class ToolEngine {
     if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
     const r = d.readRaster(s.layerId, s.frameId);
     // replace changes a colour everywhere; a bucket on the model stays on the face it was used on
-    let limit = s.selection;
+    const allowed = this.editable;
+    if (this.limitMask && !this.limitMask[y * d.width + x]) return;
+    let limit = allowed;
     if (face && tool === 'bucket') {
       limit = new Uint8Array(d.width * d.height);
       for (let py = face.y; py < face.y + face.h; py++) for (let px = face.x; px < face.x + face.w; px++) {
         const i = py * d.width + px;
-        if (r.inBounds(px, py) && (!s.selection || s.selection[i])) limit[i] = 1;
+        if (r.inBounds(px, py) && (!allowed || allowed[i])) limit[i] = 1;
       }
     }
     const m = floodMask(r, x, y, s.tolerance, contiguous, limit);
@@ -355,7 +389,7 @@ export class ToolEngine {
       const own = m.slice();
       for (let i = 0; i < own.length; i++) {
         const t = own[i] ? this.modelMirror(i % d.width, (i / d.width) | 0) : null;
-        if (t && r.inBounds(...t) && (!s.selection || s.selection[t[1] * d.width + t[0]])) m[t[1] * d.width + t[0]] = 1;
+        if (t && r.inBounds(...t) && (!allowed || allowed[t[1] * d.width + t[0]])) m[t[1] * d.width + t[0]] = 1;
       }
     }
     const c = d.change({ tool, layerId: s.layerId, frameId: s.frameId });
@@ -372,6 +406,7 @@ export class ToolEngine {
     const iso = d.iso;
     let pts: (Pt | [number, number, RGBA])[] = [];
     const prev = new Map<number, RGBA>();
+    const mask = this.editable;
     if (a.tool === 'line') {
       let from: Pt = a.start, to: Pt = [x, y];
       if (p.shift && iso) ({ start: from, end: to } = constrainIso(sx, sy, x, y, iso));
@@ -396,7 +431,7 @@ export class ToolEngine {
       const p1: Pt = p.shift ? constrainLine(sx, sy, x, y) : [x, y];
       for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
         const i = py * w + px;
-        if (s.selection && !s.selection[i]) continue;
+        if (mask && !mask[i]) continue;
         prev.set(i, lerpColor(s.primary, s.secondary, gradientT(px, py, a.start, p1, s.gradientSteps, s.gradientDither)));
       }
       this.preview = prev;
@@ -406,7 +441,7 @@ export class ToolEngine {
       for (const [px, py] of this.covered(bx, by, 1)) {
         if (px < 0 || py < 0 || px >= w || py >= h) continue;
         const i = py * w + px;
-        if (s.selection && !s.selection[i]) continue;
+        if (mask && !mask[i]) continue;
         prev.set(i, col ?? a.color);
       }
     this.preview = prev;
@@ -415,6 +450,8 @@ export class ToolEngine {
   private pick(x: number, y: number, which: 'primary' | 'secondary') {
     const d = this.drawing;
     if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
+    const limit = this.limitMask;
+    if (limit && !limit[y * d.width + x]) return;
     const layers = d.layers();
     const flat = composite(1, 1, layers.map((l) => ({
       raster: new Raster(1, 1, Uint32Array.of(d.getPixel(l.id, this.s.frameId, x, y))), opacity: l.opacity, visible: l.visible,
@@ -435,6 +472,8 @@ export class ToolEngine {
   // ---------------------------------------------------------------- selection & clipboard
 
   private setSelection(m: Uint8Array | null) {
+    const limit = this.limitMask;
+    if (m && limit) m = m.map((v, i) => v & limit[i]);
     this.s.set({ selection: m && maskBounds(m, this.drawing.width, this.drawing.height) ? m : null });
   }
 
@@ -459,7 +498,7 @@ export class ToolEngine {
     const l = this.layer;
     if (!l || l.locked) { toast('This layer is locked'); return false; }
     const r = d.readRaster(s.layerId, s.frameId);
-    const mask = s.selection ?? new Uint8Array(d.width * d.height).fill(1);
+    const mask = this.editable ?? new Uint8Array(d.width * d.height).fill(1);
     const f = extract(r, mask);
     if (!f) return false;
     const c = d.change({ tool: 'move', layerId: s.layerId, frameId: s.frameId });
@@ -475,14 +514,17 @@ export class ToolEngine {
     const f = s.floating;
     if (!f) return;
     const c = this.floatingChange ?? d.change({ tool: 'paste', layerId: s.layerId, frameId: s.frameId });
+    const limit = this.limitMask;
+    const outside = (x: number, y: number) => !!limit && !(x >= 0 && y >= 0 && x < d.width && y < d.height && limit[y * d.width + x]);
     c.run(() => {
       for (let y = 0; y < f.raster.height; y++) for (let x = 0; x < f.raster.width; x++) {
         const col = f.raster.data[y * f.raster.width + x];
-        if (col & 255) c.setPixel(s.layerId, s.frameId, x + f.x, y + f.y, col);
+        if (col & 255 && !outside(x + f.x, y + f.y)) c.setPixel(s.layerId, s.frameId, x + f.x, y + f.y, col);
       }
     });
     this.floatingChange = null;
-    s.set({ floating: null, selection: floatingMask(f, d.width, d.height) });
+    s.set({ floating: null });
+    this.setSelection(floatingMask(f, d.width, d.height));
     this.finish(c, 'move', null);
     s.redraw();
   }
@@ -509,7 +551,7 @@ export class ToolEngine {
     const s = this.s, d = this.drawing;
     if (s.floating) return { raster: s.floating.raster.clone(), x: s.floating.x, y: s.floating.y };
     const r = d.readRaster(s.layerId, s.frameId);
-    return extract(r, s.selection ?? new Uint8Array(d.width * d.height).fill(1));
+    return extract(r, this.editable ?? new Uint8Array(d.width * d.height).fill(1));
   }
 
   async copy() {
@@ -544,7 +586,7 @@ export class ToolEngine {
     const l = this.layer;
     if (!l || l.locked) return toast('This layer is locked');
     const c = d.change({ tool: 'delete', layerId: s.layerId, frameId: s.frameId });
-    const m = s.selection;
+    const m = this.editable!;
     c.run(() => { for (let i = 0; i < m.length; i++) if (m[i]) c.setPixel(s.layerId, s.frameId, i % d.width, (i / d.width) | 0, 0); });
     this.finish(c, 'delete', null);
   }
