@@ -95,6 +95,7 @@ One container serves the app, the API and the sync WebSocket on port 8080, stori
 | `SETUP_TOKEN` | random | Fixed first-run setup token instead of a generated one. |
 | `SESSION_DAYS` | `30` | Sign-in lifetime, extended while in use. |
 | `MAX_CANVAS` | `512` | Largest canvas side. |
+| `RATE_LIMIT` | `600` | Requests of any kind per IP per minute. |
 | `AUTH_RATE_LIMIT` | `10` | Sign-in/registration requests per IP per minute. |
 | `DEFAULT_QUOTA_MB` | `500` | Storage each user may use for projects they own (`0` = unlimited). Can be changed later on the admin page. |
 
@@ -177,6 +178,10 @@ Skins, mobs and blocks can be edited on the flat map or directly on the model; b
   | Skins | 64×64, 128×128 | 128×128 is for Bedrock; Java needs a mod |
   | Blocks, items, creeper, paintings | 1× to 8× (creeper and paintings 4×) | through a resource pack |
 
+- **Slim and classic skins**: importing a skin image picks the matching 3D model, and **Convert to slim/classic arms** in the
+  Minecraft panel redraws the arms and sleeves in every layer and frame as one undo step.
+- **Resource pack**: tick the drawings to include. A cape can become the elytra (no mod needed; the path follows the chosen
+  version), a cape for the CapeChanger mod, or both. Separate several paths for one drawing with a space.
 - **Show only the used areas** (Shift+O, on by default) hides the parts of the canvas that a skin, cape or mob doesn't use and
   keeps every tool out of them. The file keeps its full size.
 

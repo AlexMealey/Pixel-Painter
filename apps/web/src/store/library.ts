@@ -30,6 +30,8 @@ export interface PackSettings {
   iconId?: string | null;
   /** drawing id -> texture path such as block/stone */
   paths?: Record<string, string>;
+  /** Drawings that have a path but are left out of the pack. */
+  skip?: string[];
 }
 export interface ProjectSettings { pack?: PackSettings }
 export interface FolderRec { id: string; projectId: string; parentId: string | null; name: string }
@@ -254,6 +256,11 @@ export async function loadDrawingDoc(id: string): Promise<Drawing | null> {
     await o.close();
     if (ready) return new Drawing(copy);
   }
+  return fetchDrawingDoc(id);
+}
+
+/** A drawing's document from the server, or null when it can't be reached. */
+async function fetchDrawingDoc(id: string): Promise<Drawing | null> {
   try {
     const res = await fetch(`/api/drawings/${id}/state`, { credentials: 'same-origin' });
     if (!res.ok || !res.headers.get('content-type')?.includes('octet-stream')) return null;
@@ -293,7 +300,42 @@ export async function openDrawing(id: string): Promise<OpenDrawing | null> {
   const doc = new Y.Doc();
   const persistence = new IndexeddbPersistence(docName(id), doc);
   await persistence.whenSynced;
-  return { rec, project, drawing: new Drawing(doc), close: () => persistence.destroy() };
+  const drawing = new Drawing(doc);
+  // earlier versions renamed only the library entry; on this device alone that is the newer name
+  if (drawing.initialized && drawing.name !== rec.name && !(await synced(rec.projectId))) doc.transact(() => drawing.meta.set('name', rec.name));
+  return { rec, project, drawing, close: () => persistence.destroy() };
+}
+
+/** Longest name the server accepts. */
+const MAX_NAME = 120;
+export const cleanName = (name: string | null) => (name ?? '').trim().slice(0, MAX_NAME);
+
+/**
+ * Rename a drawing that isn't open. The name is kept in the library and in the drawing itself, so both change.
+ * Returns false when the drawing isn't on this device and can't be fetched.
+ */
+export async function renameDrawing(id: string, name: string): Promise<boolean> {
+  const o = await openDrawing(id);
+  if (!o) return false;
+  const { drawing: { doc, meta } } = o;
+  try {
+    if (!o.drawing.initialized) {
+      const remote = await fetchDrawingDoc(id);
+      if (!remote) return false;
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote.doc));
+    }
+    if (o.drawing.name !== name) {
+      let update: Uint8Array | null = null;
+      doc.once('update', (u: Uint8Array) => { update = u; });
+      doc.transact(() => meta.set('name', name));
+      if (update && (await synced(o.rec.projectId)))
+        await queueDocUpdate(id, { changeId: uid(), tool: 'rename', clientTime: Date.now(), offline: !navigator.onLine }, update);
+    }
+  } finally {
+    await o.close();
+  }
+  await updateDrawingRec(id, { name });
+  return true;
 }
 
 export async function updateDrawingRec(id: string, patch: Partial<DrawingRec>, push = true) {
@@ -322,13 +364,15 @@ async function thumbBlob(drawing: Drawing): Promise<Blob | null> {
   return canvas.convertToBlob({ type: 'image/png' });
 }
 
-export async function saveThumbnail(id: string, drawing: Drawing) {
+/** `renamed`: the name was changed in the editor since the last call. Otherwise the library's name is left alone. */
+export async function saveThumbnail(id: string, drawing: Drawing, renamed: boolean) {
+  const name = drawing.name;
   const thumb = await thumbBlob(drawing);
   if (!thumb) return;
   const rec = (await (await db()).get('drawings', id)) as DrawingRec | undefined;
   if (!rec) return;
-  const changed = rec.width !== drawing.width || rec.height !== drawing.height || rec.name !== drawing.name;
-  await updateDrawingRec(id, { thumb, width: drawing.width, height: drawing.height, name: drawing.name }, changed);
+  const changed = rec.width !== drawing.width || rec.height !== drawing.height || (renamed && rec.name !== name);
+  await updateDrawingRec(id, { thumb, width: drawing.width, height: drawing.height, ...(renamed && { name }) }, changed);
   if (await synced(rec.projectId)) thumbUploader?.(id, thumb);
 }
 
@@ -494,6 +538,7 @@ export async function copyGuestProject(guestProjectId: string): Promise<ProjectR
   if (pack) await setProjectSettings(project.id, () => ({
     pack: {
       ...pack,
+      skip: pack.skip?.flatMap((k) => drawingMap.get(k) ?? []),
       iconId: pack.iconId ? drawingMap.get(pack.iconId) ?? null : null,
       paths: Object.fromEntries(Object.entries(pack.paths ?? {}).flatMap(([k, v]) => (drawingMap.has(k) ? [[drawingMap.get(k)!, v]] : []))),
     },

@@ -9,7 +9,7 @@ import { ACTIONS, Action, comboFromEvent, findAction } from './keymap';
 import { useSettings } from '../store/settings';
 import {
   openDrawing, OpenDrawing, loadHistory, saveHistory, saveThumbnail, getFileHandle, setFileHandle,
-  importPxpAsDrawing, updateDrawingRec,
+  importPxpAsDrawing, updateDrawingRec, cleanName,
 } from '../store/library';
 import { saveFile, openFile, PXP_TYPE, DRAWING_TYPES, IMAGE_TYPES, decodeImageFile, baseName, download } from '../io/files';
 import { navigate } from '../router';
@@ -27,7 +27,7 @@ import { PackDialog } from '../dialogs/PackDialog';
 import { Timeline, frameActions, usePlayback } from '../components/Timeline';
 import { MinecraftPanel, GuideLabels } from '../components/Minecraft';
 import { EditorView, FRESH_VIEW, ModelView, subjectOf, useMcView } from '../components/ModelView';
-import { drawingModel, mirrorTexel, modelOutline } from '@pp/mc';
+import { SkinId, convertSkin, drawingModel, mirrorTexel, modelOutline, setDrawingModel } from '@pp/mc';
 import { ReferencePanel } from '../components/ReferencePanel';
 import { HistoryDialog } from '../dialogs/HistoryDialog';
 import { ShareDialog } from '../dialogs/ShareDialog';
@@ -142,17 +142,23 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
 
   // persistence of undo history + thumbnail, debounced
   const timers = useRef<{ h?: number; t?: number }>({});
+  const knownName = useRef(drawing.name);
+  const saveThumb = useCallback(() => {
+    const renamed = drawing.name !== knownName.current;
+    knownName.current = drawing.name;
+    void saveThumbnail(rec.id, drawing, renamed);
+  }, [rec.id, drawing]);
   const onCommit = useCallback(() => {
     clearTimeout(timers.current.h);
     clearTimeout(timers.current.t);
     timers.current.h = window.setTimeout(() => saveHistory(rec.id, { undo: history.undoStack, redo: history.redoStack }), 400);
-    timers.current.t = window.setTimeout(() => saveThumbnail(rec.id, drawing), 1500);
-  }, [rec.id, history, drawing]);
+    timers.current.t = window.setTimeout(saveThumb, 1500);
+  }, [rec.id, history, saveThumb]);
   useEffect(() => {
-    const flush = () => { clearTimeout(timers.current.t); saveThumbnail(rec.id, drawing); };
+    const flush = () => { clearTimeout(timers.current.t); saveThumb(); };
     window.addEventListener('pagehide', flush);
     return () => { window.removeEventListener('pagehide', flush); clearTimeout(timers.current.h); flush(); };
-  }, [rec.id, drawing]);
+  }, [saveThumb]);
 
   const engine = useMemo(() => new ToolEngine(drawing, history, onCommit), [drawing, history, onCommit]);
   useEffect(() => { engine.readOnly = readOnly; }, [engine, readOnly]);
@@ -281,15 +287,24 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
   const outline = worn?.fits && outlineOn ? modelOutline(worn.model) : null;
   useEffect(() => {
     if (engine.limit === outline) return;
+    const area = (o: typeof outline) => (o ? Object.values(o.bounds).join() : '');
+    const same = area(engine.limit) === area(outline);
     engine.setLimit(outline);
+    if (same) return; // classic and slim skins fill the same area: stay where the user was
     const raf = requestAnimationFrame(() => mapView.current?.fit());
     return () => cancelAnimationFrame(raf);
   }, [engine, outline]);
   /** Choose the 3D model. Like the isometric grid it is a setting, not an undo step. */
   const setModel = useCallback((template: string) => {
     if (engine.readOnly) return toast('You can view this drawing but not edit it');
-    drawing.change({ tool: '3D model' }).setMeta('guide', template || undefined);
+    const c = drawing.change({ tool: '3D model' });
+    c.run(() => setDrawingModel(c, template || undefined));
   }, [drawing, engine]);
+  /** Redraw a skin's arms at the other width; one undo step. */
+  const convertTo = useCallback((to: SkinId) => {
+    apply('convert skin', (c) => convertSkin(c, to));
+    if (!engine.readOnly) toast(`Converted to ${to === 'skin-slim' ? 'slim' : 'classic'} arms`);
+  }, [apply, engine]);
 
   // ---------------------------------------------------------------- file actions
   const save = useCallback(async (as: boolean) => {
@@ -343,6 +358,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
       const isReference = r.target === 'reference';
       c.create('layers', id, { name: r.name, visible: true, locked: false, opacity: isReference ? 0.5 : 1, isReference, order });
       writeRaster(c, id, s.frameId, r.raster);
+      if (r.skin) setDrawingModel(c, r.skin);
     });
     s.set({ layerId: id });
     if (r.target === 'resize-canvas') requestAnimationFrame(() => mapView.current?.fit());
@@ -352,9 +368,10 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
 
   const rename = useCallback(() => {
     if (engine.readOnly) return;
-    const name = prompt('Drawing name', drawing.name);
+    const name = cleanName(prompt('Drawing name', drawing.name));
     if (!name || name === drawing.name) return;
     apply('rename', (c) => c.setMeta('name', name));
+    knownName.current = name;
     updateDrawingRec(rec.id, { name });
   }, [apply, drawing, rec.id, engine]);
 
@@ -626,7 +643,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
             <LayersPanel drawing={drawing} history={history} onCommit={onCommit} />
           </fieldset>
           <MinecraftPanel drawing={drawing} drawingId={rec.id} project={liveProject} readOnly={readOnly} onOpenPack={() => setDialog({ kind: 'pack' })}
-            onOpen3d={() => run('view.model')} onModel={setModel} />
+            onOpen3d={() => run('view.model')} onModel={setModel} onConvert={convertTo} />
           <ReferencePanel drawingId={rec.id} />
           {synced && <CommentsPanel drawing={drawing} drawingId={rec.id} canModerate={!readOnly} isOwner={role === 'owner'} />}
         </aside>}
@@ -643,7 +660,7 @@ function Editor({ open, provider }: { open: OpenDrawing; provider: DocProvider |
           layerName={(lid) => drawing.layers().find((l) => l.id === lid)?.name ?? 'deleted layer'} />
       )}
       {dialog?.kind === 'import' && (
-        <ImportDialog source={dialog.source} name={dialog.name} canvas={{ width: drawing.width, height: drawing.height }}
+        <ImportDialog source={dialog.source} name={dialog.name} canvas={{ width: drawing.width, height: drawing.height }} template={drawing.meta.get('guide') as string | undefined}
           onImport={finishImport} onClose={() => setDialog(null)} />
       )}
     </div>

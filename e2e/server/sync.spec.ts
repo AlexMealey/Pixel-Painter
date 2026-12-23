@@ -133,3 +133,40 @@ test('guest work stays separate after signing in and can be copied in', async ({
   await expect(page.getByText(/Copied “My first project”/)).toBeVisible();
   await expect(page.getByRole('complementary').getByRole('list').first().getByRole('button', { name: 'My first project' })).toHaveCount(2);
 });
+
+test('a drawing renamed in the project list keeps its name on every device', async ({ browser }) => {
+  const username = await makeUser('rename');
+  const a = await signedInPage(browser, username);
+  await newDrawing(a.page, 'old name');
+  await expect(syncStatus(a.page)).toHaveText('Saved');
+  const url = a.page.url();
+  await a.page.getByRole('button', { name: 'Back to projects' }).click();
+  a.page.once('dialog', (d) => d.accept('new name'));
+  await a.page.locator('.card').getByRole('button', { name: 'Rename' }).click();
+  await expect(a.page.locator('.card').getByRole('button', { name: 'new name' })).toBeVisible();
+  await a.page.waitForTimeout(500); // the rename goes up in the background
+
+  // another device sees it, inside the drawing too
+  const b = await signedInPage(browser, username);
+  await openSame(b.page, url);
+  await expect(b.page.locator('.title-btn')).toHaveText('new name');
+  await b.page.getByRole('button', { name: 'Back to projects' }).click();
+  await expect(b.page.locator('.card').getByRole('button', { name: 'new name' })).toBeVisible();
+
+  await openSame(a.page, url);
+  await expect(a.page.locator('.title-btn')).toHaveText('new name');
+  await a.page.getByRole('button', { name: 'Back to projects' }).click();
+  await a.page.waitForTimeout(500);
+  await a.page.reload();
+  await expect(a.page.locator('.card').getByRole('button', { name: 'new name' })).toBeVisible();
+
+  // renamed on a device that never downloaded the drawing
+  const c = await signedInPage(browser, username);
+  c.page.once('dialog', (d) => d.accept('third name'));
+  await c.page.locator('.card').getByRole('button', { name: 'Rename' }).click();
+  await expect(c.page.locator('.card').getByRole('button', { name: 'third name' })).toBeVisible();
+  await c.page.waitForTimeout(500);
+  await openSame(a.page, url);
+  await expect(a.page.locator('.title-btn')).toHaveText('third name');
+  await a.context.close(); await b.context.close(); await c.context.close();
+});

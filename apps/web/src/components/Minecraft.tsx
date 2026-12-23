@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Drawing } from '@pp/core';
-import { MC_TEMPLATES, Outline, drawingModel, drawingTemplate, modelFaces, modelOutline, textureScale, validPath, COMMON_PATHS } from '@pp/mc';
+import { MC_TEMPLATES, Outline, SkinId, isSkin, otherSkin, drawingModel, drawingTemplate, modelFaces, modelOutline, textureScale, splitPaths, validPaths, COMMON_PATHS } from '@pp/mc';
 import { useEditor } from '../editor/state';
 import { useSettings } from '../store/settings';
+import { CapeNote, CapeUse } from './CapeUse';
 import { useLibrary, setProjectSettings, ProjectRec } from '../store/library';
 import { useStructure } from './LayersPanel';
 import { ModelPreview, subjectOf, useMcView } from './ModelView';
@@ -73,9 +74,10 @@ function BlockSides({ projectId, drawingId }: { projectId: string; drawingId: st
 // ---------------------------------------------------------------- sidebar panel
 
 /** Minecraft tools for the open drawing: texture path in the project's resource pack, 3D preview, guide labels. */
-export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPack, onOpen3d, onModel }: {
+export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPack, onOpen3d, onModel, onConvert }: {
   drawing: Drawing; drawingId: string; project: ProjectRec | undefined; readOnly: boolean; onOpenPack: () => void;
   onOpen3d: () => void; /** Choose the 3D model: a template id, or '' for none. */ onModel: (template: string) => void;
+  /** Redraw the arms of a player skin at the other width. */ onConvert: (to: SkinId) => void;
 }) {
   useStructure(drawing);
   const template = drawingTemplate(drawing);
@@ -84,7 +86,7 @@ export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPa
   const [value, setValue] = useState(path);
   const { labels, outer, spin, mirror, view } = useMcView();
   useEffect(() => setValue(path), [path]);
-  const valid = !value || validPath(value);
+  const valid = validPaths(value);
   const subject = subjectOf(drawing, path);
   const worn = drawingModel(drawing);
   const outlineOn = useSettings((s) => s.outline);
@@ -92,14 +94,15 @@ export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPa
   const models = MC_TEMPLATES.filter((t) => t.model && textureScale(t, drawing.width, drawing.height));
   // a template picked at another canvas size stays listed, so the menu shows what is in use
   if (template?.model && !models.includes(template)) models.push(template);
-  const save = () => {
-    if (!project || !valid || value === path) return;
+  const store = (next: string) => {
+    if (!project || !validPaths(next) || next === path) return;
     void setProjectSettings(project.id, (s) => {
       const paths = { ...(s.pack?.paths ?? {}) };
-      if (value) paths[drawingId] = value; else delete paths[drawingId];
+      if (next) paths[drawingId] = next; else delete paths[drawingId];
       return { ...s, pack: { ...s.pack, paths } };
     });
   };
+  const save = () => store(splitPaths(value).join(' '));
   return (
     <section className="panel mc-panel" data-testid="mc-panel">
       <div className="panel-title">
@@ -109,10 +112,14 @@ export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPa
       {open && <>
         <label className="field">Texture path in the resource pack
           <input list="mc-paths" value={value} placeholder="e.g. block/stone" disabled={readOnly || !project} spellCheck={false}
-            onChange={(e) => setValue(e.target.value.trim())} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} aria-invalid={!valid} />
+            onChange={(e) => setValue(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} aria-invalid={!valid} />
         </label>
         <datalist id="mc-paths">{COMMON_PATHS.map((p) => <option key={p} value={p} />)}</datalist>
-        {!valid && <p className="error small">Use lowercase letters, digits, _ - . and / (for example block/oak_planks).</p>}
+        {(template?.id === 'cape' || template?.id === 'cape-elytra') && project && <>
+          <CapeUse value={path} disabled={readOnly} label="Use in the resource pack as" onChange={(p) => { setValue(p); store(p); }} />
+          <CapeNote paths={splitPaths(path)} />
+        </>}
+        {!valid && <p className="error small">Use lowercase letters, digits, _ - . and / (for example block/oak_planks). Separate several paths with a space.</p>}
         {drawing.frames().length > 1 && path && <p className="muted small">{drawing.frames().length} frames: exported as an animated texture.</p>}
         <label className="field">3D model
           <select value={template?.model ? template.id : template?.block ? 'block' : ''} disabled={readOnly} onChange={(e) => onModel(e.target.value)}>
@@ -121,6 +128,10 @@ export function MinecraftPanel({ drawing, drawingId, project, readOnly, onOpenPa
             {models.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </label>
+        {worn?.fits && isSkin(worn.model.id) && !readOnly && (() => {
+          const to = otherSkin(worn.model.id), slim = to === 'skin-slim';
+          return <button title={`Redraws the painted arms and sleeves ${slim ? '3' : '4'} pixels wide. To change only the model, use the list above.`} onClick={() => onConvert(to)}>Convert to {slim ? 'slim' : 'classic'} arms</button>;
+        })()}
         {subject && <>
           {view === '2d' && <>
             <ModelPreview drawing={drawing} subject={subject} />

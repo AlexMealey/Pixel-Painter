@@ -9,7 +9,26 @@ export function validPath(p: string) {
   return PATH_RE.test(p) && !p.split(/[/:]/).some((s) => s === '.' || s === '..') && p.length <= 200;
 }
 
+/** One drawing can replace several textures: its paths are separated by spaces. */
+export const splitPaths = (value: string) => [...new Set(value.split(/\s+/).filter(Boolean))];
+export const validPaths = (value: string) => splitPaths(value).every(validPath);
+
+/** The elytra has the same layout as a cape file. Its texture moved in 1.21.2. */
+export const ELYTRA_PATH = 'entity/equipment/wings/elytra';
+const OLD_ELYTRA_PATH = 'entity/elytra', ELYTRA_MOVED = 42;
+/**
+ * The game takes capes from the player's account, never from a resource pack. The CapeChanger mod reads one from
+ * assets/capechanger/cape.png, which is outside the usual textures folder.
+ */
+export const CAPE_PATH = 'capechanger:cape';
+const CAPE_FILE = 'assets/capechanger/cape.png';
+export const isElytraPath = (path: string) => path === ELYTRA_PATH || path === OLD_ELYTRA_PATH;
+
+/** A path as the given pack format expects it, so one setting works for every version. */
+export const pathForFormat = (path: string, major: number) => (isElytraPath(path) ? (major >= ELYTRA_MOVED ? ELYTRA_PATH : OLD_ELYTRA_PATH) : path);
+
 export function textureFile(path: string) {
+  if (path === CAPE_PATH) return CAPE_FILE;
   const i = path.indexOf(':');
   const ns = i < 0 ? 'minecraft' : path.slice(0, i);
   return `assets/${ns}/textures/${i < 0 ? path : path.slice(i + 1)}.png`;
@@ -17,6 +36,7 @@ export function textureFile(path: string) {
 
 /** assets/<ns>/textures/<path>.png -> texture path, or null. */
 export function pathFromFile(file: string): string | null {
+  if (file === CAPE_FILE) return CAPE_PATH;
   const m = file.match(/^assets\/([a-z0-9_.-]+)\/textures\/(.+)\.png$/);
   if (!m) return null;
   return m[1] === 'minecraft' ? m[2] : `${m[1]}:${m[2]}`;
@@ -51,7 +71,7 @@ potion experience_bottle glass_bottle music_disc_cat name_tag saddle lead oak_bo
 export const COMMON_PATHS: string[] = [
   ...blocks.split(/\s+/).filter(Boolean).map((n) => `block/${n}`),
   ...items.split(/\s+/).filter(Boolean).map((n) => `item/${n}`),
-  'entity/player/wide/steve', 'entity/player/slim/alex', 'entity/creeper/creeper', 'entity/zombie/zombie', 'entity/skeleton/skeleton',
+  'entity/player/wide/steve', 'entity/player/slim/alex', ELYTRA_PATH, CAPE_PATH, 'entity/creeper/creeper', 'entity/zombie/zombie', 'entity/skeleton/skeleton',
   'entity/chest/normal', 'entity/sign/oak', 'painting/kebab', 'painting/aztec', 'painting/back',
   'particle/flame', 'particle/heart', 'particle/note', 'gui/widgets', 'gui/icons', 'misc/pumpkinblur', 'environment/sun', 'environment/moon_phases',
 ];

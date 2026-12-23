@@ -1,7 +1,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { Raster, encodePng, decodePng, scaleNearest, splitFrames } from '@pp/core';
 import { packMcmeta } from './versions';
-import { textureFile, pathFromFile, validPath } from './textures';
+import { CAPE_PATH, isElytraPath, pathForFormat, pathFromFile, textureFile, validPath } from './textures';
 
 export interface PackTexture { path: string; frames: Raster[]; durations: number[] }
 export interface PackOptions { description: string; format: [number, number]; icon?: Raster | null; textures: PackTexture[] }
@@ -32,11 +32,15 @@ export function buildResourcePack(o: PackOptions) {
   const used = new Map<string, number>();
   o.textures.forEach((t, i) => {
     if (!validPath(t.path)) { warnings.push(`“${t.path}” isn’t a valid texture path (lowercase letters, digits, _ - . and /).`); return; }
-    const file = textureFile(t.path);
-    if (used.has(file)) { warnings.push(`Two drawings use ${t.path}; only the first is included.`); return; }
+    const path = pathForFormat(t.path, o.format[0]);
+    const file = textureFile(path);
+    if (used.has(file)) { warnings.push(`Two drawings use ${path}; only the first is included.`); return; }
     used.set(file, i);
     const { width: w, height: h } = t.frames[0];
-    if (t.frames.length === 1) files[file] = encodePng(t.frames[0]);
+    const worn = path === CAPE_PATH || isElytraPath(path);
+    if (worn && w !== h * 2) warnings.push(`${path} is ${w} × ${h}; capes and elytra are twice as wide as they are high, like 64 × 32.`);
+    if (worn && t.frames.length > 1) warnings.push(`${path} can’t be animated; only its first frame is included.`);
+    if (t.frames.length === 1 || worn) files[file] = encodePng(t.frames[0]);
     else {
       const strip = new Raster(w, h * t.frames.length);
       t.frames.forEach((f, k) => strip.drawOver(f, 0, k * h));
@@ -55,7 +59,7 @@ export interface FoundTexture { path: string; png: Uint8Array; mcmeta: unknown }
 
 /** Textures inside a resource pack zip or the game's client .jar. */
 export function listPackTextures(bytes: Uint8Array): FoundTexture[] {
-  const want = (name: string) => /^assets\/[a-z0-9_.-]+\/textures\/.+\.png(\.mcmeta)?$/.test(name);
+  const want = (name: string) => name === textureFile(CAPE_PATH) || /^assets\/[a-z0-9_.-]+\/textures\/.+\.png(\.mcmeta)?$/.test(name);
   const files = unzipSync(bytes, { filter: (f) => want(f.name) });
   const out: FoundTexture[] = [];
   for (const [name, data] of Object.entries(files)) {

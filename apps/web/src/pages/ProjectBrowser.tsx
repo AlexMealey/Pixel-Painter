@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Drawing, defaultGuide } from '@pp/core';
 import {
   useLibrary, createProject, renameProject, deleteProject, createFolder, renameFolder, deleteFolder,
-  createDrawing, deleteDrawing, moveDrawing, importPxpAsDrawing, setFileHandle, DrawingRec, updateDrawingRec,
+  createDrawing, deleteDrawing, moveDrawing, importPxpAsDrawing, setFileHandle, DrawingRec, updateDrawingRec, renameDrawing, cleanName,
   ProjectRec, guestProjects, copyGuestProject, uploadProject, loadDrawingDoc, createFromDrawing,
 } from '../store/library';
 import { createFromTemplate, templateById } from '@pp/mc';
@@ -15,6 +15,7 @@ import { Modal } from '../dialogs/Modal';
 import { ShareDialog } from '../dialogs/ShareDialog';
 import { SettingsDialog } from '../dialogs/MiscDialogs';
 import { openFile, DRAWING_TYPES, baseName } from '../io/files';
+import { flushDrawingOutbox } from '../sync/docSync';
 import { InstallButton } from '../components/Install';
 import { toast } from '../editor/state';
 import { Icon } from '../components/Icon';
@@ -112,6 +113,13 @@ export function ProjectBrowser() {
       rec = await createFromDrawing(projectId, folderId, spec.name, src);
     }
     navigate(`/app/d/${rec.id}`);
+  };
+
+  const rename = async (d: DrawingRec) => {
+    const name = cleanName(prompt('Rename drawing', d.name));
+    if (!name) return;
+    if (!(await renameDrawing(d.id, name))) return toast('This drawing hasn’t been downloaded to this device yet. Connect to the internet to rename it.', 'error');
+    void flushDrawingOutbox(d.id);
   };
 
   const openPxp = async () => {
@@ -225,7 +233,7 @@ export function ProjectBrowser() {
                         <option value="">(project root)</option>
                         {pFolders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                       </select>
-                      <button className="link small" onClick={() => { const n = prompt('Rename drawing', d.name); if (n) updateDrawingRec(d.id, { name: n }); }}>Rename</button>
+                      <button className="link small" onClick={() => rename(d)}>Rename</button>
                       <button className="link small" aria-pressed={!!d.template} title="Offer this drawing in New drawing → My templates"
                         onClick={() => { void updateDrawingRec(d.id, { template: !d.template }); toast(d.template ? `“${d.name}” is no longer a template` : `“${d.name}” is now a template`); }}>
                         {d.template ? 'Unmark template' : 'Use as template'}
