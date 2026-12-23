@@ -25,6 +25,7 @@ export interface Config {
   maxWsMessageBytes: number;
   /** Sign-in/registration requests per IP per minute. */
   authRateLimit: number;
+  rateLimit: number;
   /** Storage per user (their own projects) in MB; 0 = unlimited. Admins can change it at runtime. */
   defaultQuotaMb: number;
   production: boolean;
@@ -82,6 +83,7 @@ export function loadConfig(env = process.env): Config {
     breachCheck: env.BREACH_CHECK === 'off' ? 'off' : 'online',
     setupToken: env.SETUP_TOKEN || null,
     maxWsMessageBytes: +(env.MAX_WS_MESSAGE_BYTES ?? 4 * 1024 * 1024),
+    rateLimit: Math.max(1, +(env.RATE_LIMIT ?? 600) || 600),
     authRateLimit: Math.max(1, +(env.AUTH_RATE_LIMIT ?? 10) || 10),
     defaultQuotaMb: Math.max(0, +(env.DEFAULT_QUOTA_MB ?? 500) || 0),
     production,

@@ -28,7 +28,7 @@ export const MC_TEMPLATES: McTemplate[] = [
   { id: 'skin-classic', name: 'Player skin (classic)', group: 'Skins & mobs', width: 64, height: 64, scales: [1, 2], hdNote: SKIN, model: 'skin-classic', hint: 'Steve-style 4-pixel arms, with the outer layer.' },
   { id: 'skin-slim', name: 'Player skin (slim)', group: 'Skins & mobs', width: 64, height: 64, scales: [1, 2], hdNote: SKIN, model: 'skin-slim', hint: 'Alex-style 3-pixel arms, with the outer layer.' },
   { id: 'cape', name: 'Cape', group: 'Skins & mobs', width: 64, height: 32, scales: [1, 2, 4, 8], hdNote: CAPE, model: 'cape', hint: 'The cape alone.' },
-  { id: 'cape-elytra', name: 'Cape + elytra', group: 'Skins & mobs', width: 64, height: 32, scales: [1, 2, 4, 8], hdNote: CAPE, model: 'cape-elytra', hint: 'A cape and the elytra wings, which use the same file. Both wings share one picture.' },
+  { id: 'cape-elytra', name: 'Cape + elytra', group: 'Skins & mobs', width: 64, height: 32, scales: [1, 2, 4, 8], hdNote: 'For the cape, higher resolutions need a cape mod. The elytra can also come from a resource pack.', model: 'cape-elytra', hint: 'A cape and the elytra wings, which use the same file. Both wings share one picture.' },
   { id: 'creeper', name: 'Creeper', group: 'Skins & mobs', width: 64, height: 32, scales: [1, 2, 4], hdNote: PACK, model: 'creeper', hint: 'entity/creeper/creeper' },
   ...([[1, 1], [2, 1], [1, 2], [2, 2], [4, 2], [4, 3], [4, 4]] as const).map(([w, h]) => ({
     id: `painting-${w}x${h}`, name: `Painting ${w}×${h}`, group: 'Paintings', width: w * 16, height: h * 16, scales: [1, 2, 4], hdNote: PACK, hint: `${w} × ${h} blocks (painting/…)` })),

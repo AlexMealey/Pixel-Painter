@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { flatten, renderFrames, MAX_CANVAS } from '@pp/core';
 import {
-  MC_VERSIONS, DEFAULT_VERSION, formatLabel, parseFormat, validPath, COMMON_PATHS, buildResourcePack, listPackTextures, textureFrames,
+  MC_VERSIONS, DEFAULT_VERSION, formatLabel, parseFormat, splitPaths, validPaths, COMMON_PATHS, buildResourcePack, listPackTextures, textureFrames,
   drawingFromFrames, FoundTexture, PackTexture,
 } from '@pp/mc';
 import { Modal } from './Modal';
@@ -9,6 +9,7 @@ import { useLibrary, setProjectSettings, loadDrawingDoc, createDrawing, ProjectR
 import { saveFile, openFile, ZIP_TYPE, PACK_TYPES } from '../io/files';
 import { toast } from '../editor/state';
 import { Icon } from '../components/Icon';
+import { CapeNote, CapeUse, capeSized } from '../components/CapeUse';
 
 /**
  * A project's resource pack: Minecraft version, description, icon and which drawing becomes which
@@ -41,13 +42,22 @@ export function PackDialog({ project, canEdit, onClose }: { project: ProjectRec;
     return setProjectSettings(project.id, (s) => ({ ...s, pack: next }));
   };
   const format: [number, number] | null = versionId === 'custom' ? parseFormat(customFormat) : MC_VERSIONS.find((v) => v.id === versionId)?.format ?? DEFAULT_VERSION.format;
-  const mapped = drawings.filter((d) => paths[d.id]);
+  // members who can only view choose for their own download; it isn't saved
+  const [ownSkip, setOwnSkip] = useState<string[] | null>(null);
+  const skip = new Set(ownSkip ?? pack.skip ?? []);
+  const withPath = drawings.filter((d) => paths[d.id]);
+  const chosen = withPath.filter((d) => !skip.has(d.id));
+  const choose = (ids: string[], on: boolean) => {
+    const next = withPath.map((d) => d.id).filter((id) => (ids.includes(id) ? !on : skip.has(id)));
+    if (canEdit) void update((s) => ({ ...s, skip: next })); else setOwnSkip(next);
+  };
   const suggestions = useMemo(() => [...new Set([...extraPaths, ...COMMON_PATHS])], [extraPaths]);
 
   const setPath = (id: string, p: string) => update((s) => {
     const next = { ...(s.paths ?? {}) };
     if (p) next[id] = p; else delete next[id];
-    return { ...s, paths: next };
+    // a new path means the drawing should be in the pack
+    return { ...s, paths: next, skip: (s.skip ?? []).filter((x) => x !== id) };
   });
 
   const build = async () => {
@@ -56,11 +66,11 @@ export function PackDialog({ project, canEdit, onClose }: { project: ProjectRec;
     try {
       const textures: PackTexture[] = [];
       const missing: string[] = [];
-      for (const d of mapped) {
+      for (const d of chosen) {
         const doc = await loadDrawingDoc(d.id);
         if (!doc) { missing.push(d.name); continue; }
         const frames = renderFrames(doc);
-        textures.push({ path: paths[d.id], frames: frames.map((f) => f.raster), durations: frames.map((f) => f.duration) });
+        for (const path of splitPaths(paths[d.id])) textures.push({ path, frames: frames.map((f) => f.raster), durations: frames.map((f) => f.duration) });
       }
       let icon = null;
       if (pack.iconId) {
@@ -100,10 +110,10 @@ export function PackDialog({ project, canEdit, onClose }: { project: ProjectRec;
       footer={<>
         {busy && <span className="muted small">{busy}</span>}
         <button onClick={onClose}>Close</button>
-        <button className="primary" disabled={!!busy || !mapped.length || !format} onClick={build}><Icon name="download" size={15} /> Build pack (.zip)</button>
+        <button className="primary" disabled={!!busy || !chosen.length || !format} onClick={build}><Icon name="download" size={15} /> Build pack (.zip)</button>
       </>}>
       {importing ? (
-        <ImportTextures found={importing} projectId={project.id} existing={new Set(Object.values(paths))}
+        <ImportTextures found={importing} projectId={project.id} existing={new Set(Object.values(paths).flatMap(splitPaths))}
           onDone={async (made) => {
             setImporting(null);
             if (made.length) {
@@ -138,17 +148,25 @@ export function PackDialog({ project, canEdit, onClose }: { project: ProjectRec;
         <p className="muted small">If the game says the pack is for a newer or older version, pick “Other” and enter the format number for your version.</p>
 
         <div className="row">
-          <h3 className="grow">Textures <span className="muted small">({mapped.length} of {drawings.length} drawings in the pack)</span></h3>
-          <label className="check small"><input type="checkbox" checked={onlyMapped} onChange={(e) => setOnlyMapped(e.target.checked)} /> Only those in the pack</label>
+          <h3 className="grow">Textures <span className="muted small">({chosen.length} of {drawings.length} drawings in the pack)</span></h3>
+          <label className="check small"><input type="checkbox" checked={onlyMapped} onChange={(e) => setOnlyMapped(e.target.checked)} /> Only those with a path</label>
           {canEdit && <button onClick={pickImport} disabled={!!busy}>Import from a pack or .jar…</button>}
         </div>
         <datalist id="pack-paths">{suggestions.map((p) => <option key={p} value={p} />)}</datalist>
+        {withPath.length > 0 && (
+          <label className="check small pack-all">
+            <input type="checkbox" checked={chosen.length === withPath.length} ref={(el) => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < withPath.length; }}
+              onChange={(e) => choose(withPath.map((d) => d.id), e.target.checked)} /> Include all drawings that have a path
+          </label>
+        )}
         <div className="pack-list" data-testid="pack-list">
           {drawings.filter((d) => !onlyMapped || paths[d.id]).map((d) => (
-            <PathRow key={d.id} name={d.name} size={`${d.width}×${d.height}`} thumb={d.thumb} value={paths[d.id] ?? ''} disabled={!canEdit} onChange={(p) => setPath(d.id, p)} />
+            <PathRow key={d.id} name={d.name} size={`${d.width}×${d.height}`} thumb={d.thumb} value={paths[d.id] ?? ''} disabled={!canEdit} onChange={(p) => setPath(d.id, p)}
+              cape={capeSized(d)} included={!!paths[d.id] && !skip.has(d.id)} onInclude={(on) => choose([d.id], on)} />
           ))}
           {!drawings.length && <p className="muted">This project has no drawings yet.</p>}
         </div>
+        <CapeNote paths={chosen.flatMap((d) => splitPaths(paths[d.id]))} />
         {result && (
           <div className={'pack-result' + (result.warnings.length ? ' warn' : '')} role="status">
             <strong>Pack saved with {result.files.length} files.</strong> Put the .zip in Minecraft’s <code>resourcepacks</code> folder.
@@ -161,7 +179,10 @@ export function PackDialog({ project, canEdit, onClose }: { project: ProjectRec;
   );
 }
 
-function PathRow({ name, size, thumb, value, disabled, onChange }: { name: string; size: string; thumb?: Blob; value: string; disabled: boolean; onChange: (p: string) => void }) {
+function PathRow({ name, size, thumb, value, disabled, onChange, cape, included, onInclude }: {
+  name: string; size: string; thumb?: Blob; value: string; disabled: boolean; onChange: (p: string) => void;
+  /** Offer the cape and elytra choices. */ cape: boolean; included: boolean; onInclude: (on: boolean) => void;
+}) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   const [url, setUrl] = useState('');
@@ -171,14 +192,16 @@ function PathRow({ name, size, thumb, value, disabled, onChange }: { name: strin
     setUrl(u);
     return () => URL.revokeObjectURL(u);
   }, [thumb]);
-  const ok = !v || validPath(v);
-  const commit = () => { if (ok && v !== value) onChange(v); };
+  const ok = validPaths(v);
+  const commit = () => { const next = splitPaths(v).join(' '); if (ok && next !== value) onChange(next); };
   return (
     <div className="pack-row">
+      <input type="checkbox" checked={included} disabled={!value} aria-label={`Include ${name}`} title={value ? 'Include in the pack' : 'Enter a texture path first'} onChange={(e) => onInclude(e.target.checked)} />
       {url ? <img src={url} alt="" className="pixelated" /> : <span className="thumb-empty" />}
       <span className="grow">{name} <span className="muted small">{size}</span></span>
+      {cape && <CapeUse value={value} disabled={disabled} label={`Use ${name} as`} onChange={onChange} />}
       <input list="pack-paths" value={v} placeholder="not in the pack" disabled={disabled} spellCheck={false} aria-label={`Texture path for ${name}`} aria-invalid={!ok}
-        onChange={(e) => setV(e.target.value.trim())} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} />
+        onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} />
     </div>
   );
 }

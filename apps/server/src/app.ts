@@ -47,7 +47,7 @@ export async function buildApp(cfg: Config, db: DB, opts: { logger?: boolean } =
     crossOriginEmbedderPolicy: false,
     referrerPolicy: { policy: 'no-referrer' },
   });
-  await app.register(rateLimit, { global: true, max: 600, timeWindow: '1 minute' });
+  await app.register(rateLimit, { global: true, max: cfg.rateLimit, timeWindow: '1 minute' });
   await app.register(websocket, { options: { maxPayload: cfg.maxWsMessageBytes } });
 
   // CSRF: state-changing API calls must come from our own origin and carry a header that a

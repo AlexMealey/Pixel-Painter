@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Raster, importImage, ImportOptions, FitMode, Resample, Dither, BUILTIN_PALETTES, MAX_CANVAS, SIZE_PRESETS } from '@pp/core';
+import { SkinId, detectSkin, isSkin, templateById, textureScale } from '@pp/mc';
 import { Modal, RasterPreview } from './Modal';
 import { useLibrary } from '../store/library';
 import { useEditor } from '../editor/state';
@@ -10,19 +11,26 @@ export interface ImportResult {
   raster: Raster;
   target: ImportTarget;
   name: string;
+  /** Show the drawing on this player model. */
+  skin?: SkinId;
 }
 
 /**
  * Bring an image into the drawing: scale to the canvas, a preset or a custom size, choose how to
  * handle aspect ratio and colours, and place it as a normal or reference layer.
  */
-export function ImportDialog({ source, name, canvas, onImport, onClose }: {
+export function ImportDialog({ source, name, canvas, template, onImport, onClose }: {
   source: Raster; name: string; canvas: { width: number; height: number };
+  /** The template (3D model) the drawing has now. */
+  template?: string;
   onImport: (r: ImportResult) => void; onClose: () => void;
 }) {
   const palettes = useLibrary((s) => s.palettes);
   const activePalette = useEditor((s) => s.activePaletteId);
-  const [sizeMode, setSizeMode] = useState<'canvas' | 'original' | 'preset' | 'custom'>('canvas');
+  const [sizeMode, setSizeMode] = useState<'canvas' | 'original' | 'preset' | 'custom'>(() => (
+    // a skin only works at its own size, unless the canvas is made for skins
+    detectSkin(source) && !textureScale({ width: 64, height: 64 }, canvas.width, canvas.height) ? 'original' : 'canvas'));
+  const [useSkin, setUseSkin] = useState(true);
   const [preset, setPreset] = useState(SIZE_PRESETS[1].id);
   const [cw, setCw] = useState(canvas.width);
   const [ch, setCh] = useState(canvas.height);
@@ -60,12 +68,17 @@ export function ImportDialog({ source, name, canvas, onImport, onClose }: {
   const sizeDiffers = size.width !== canvas.width || size.height !== canvas.height;
   useEffect(() => { if (sizeDiffers && target !== 'resize-canvas') setTarget('resize-canvas'); if (!sizeDiffers && target === 'resize-canvas') setTarget('layer'); }, [sizeDiffers]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // a drawing without a 3D model, or with a skin's, gets the one that suits the image
+  const fills = Math.max(size.width, canvas.width) === size.width && Math.max(size.height, canvas.height) === size.height;
+  const skin = useMemo(() => (result && fills && (!template || isSkin(template)) ? detectSkin(result) : null), [result, fills, template]);
+  const offerSkin = target !== 'reference' ? skin : null;
+
   return (
     <Modal
       title={`Import “${name}”`}
       wide
       onClose={onClose}
-      footer={<><button onClick={onClose}>Cancel</button><button className="primary" disabled={!result} onClick={() => result && onImport({ raster: result, target, name })}>Import</button></>}
+      footer={<><button onClick={onClose}>Cancel</button><button className="primary" disabled={!result} onClick={() => result && onImport({ raster: result, target, name, skin: useSkin && offerSkin ? offerSkin : undefined })}>Import</button></>}
     >
       <div className="import-grid">
         <div className="import-previews">
@@ -134,6 +147,7 @@ export function ImportDialog({ source, name, canvas, onImport, onClose }: {
                 <label className="radio"><input type="radio" checked={target === 'reference'} onChange={() => setTarget('reference')} /> Reference layer (faded, never exported)</label>
               </>
             )}
+            {offerSkin && <label className="check"><input type="checkbox" checked={useSkin} onChange={(e) => setUseSkin(e.target.checked)} /> This looks like a {offerSkin === 'skin-slim' ? 'slim' : 'classic'} player skin: use the 3D model “{templateById(offerSkin)!.name}”</label>}
           </fieldset>
         </div>
       </div>

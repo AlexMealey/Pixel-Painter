@@ -27,7 +27,8 @@ export default defineConfig({
       url: SERVER + '/api/health',
       reuseExistingServer: false,
       timeout: 120_000,
-      env: { PORT: '8090', PUBLIC_ORIGIN: SERVER, SETUP_TOKEN: 'e2e-setup-token', BREACH_CHECK: 'off', AUTH_RATE_LIMIT: '1000', PEPPER: 'e2e-pepper-not-secret-0123456789abcdef' },
+      env: { PORT: '8090', PUBLIC_ORIGIN: SERVER, SETUP_TOKEN: 'e2e-setup-token', BREACH_CHECK: 'off', AUTH_RATE_LIMIT: '1000', RATE_LIMIT: '10000', // every test comes from one address
+        PEPPER: 'e2e-pepper-not-secret-0123456789abcdef' },
     },
   ],
 });

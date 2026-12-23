@@ -43,7 +43,11 @@ export function flushMeta(): Promise<void> {
   return flushing;
 }
 
+/** Counts changes made on this device, to notice one made while the library is being fetched. */
+let changes = 0;
+
 async function enqueue(op: Omit<MetaOp, 'time'>) {
+  changes++;
   await (await db()).add('outbox', { ...op, time: Date.now() });
   void flushMeta();
 }
@@ -56,11 +60,17 @@ export function pullLibrary(): Promise<void> {
   pulling ??= (async () => {
     const ns = currentNamespace();
     try {
-      await flushMeta();
-      const lib = await api<ServerLibrary>('GET', '/api/library');
-      if (ns !== currentNamespace()) return;
-      useSession.getState().setOnline(true);
-      await merge(lib);
+      // a list fetched before a change made here would put the old value back: fetch it again
+      for (let tries = 0; tries < 5; tries++) {
+        const seen = changes;
+        await flushMeta();
+        const lib = await api<ServerLibrary>('GET', '/api/library');
+        if (ns !== currentNamespace()) return;
+        useSession.getState().setOnline(true);
+        if (changes !== seen) continue;
+        await merge(lib);
+        if (changes === seen) break;
+      }
       await useLibrary.getState().refresh();
       useLibrary.setState({ pulled: true });
       afterPull?.();
